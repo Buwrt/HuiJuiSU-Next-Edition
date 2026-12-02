@@ -1,0 +1,15 @@
+HUI Core v2.0Plus
+
+This component is compiled and bundled with HuiJuiSU Next Edition.
+It is not an independently removable Magisk/KernelSU module.
+
+Reference package supplied by the user:
+一键隐藏（78 整合 · 恋雪）, v1.4, author 恋雪, id hide_bundle
+SHA-256 bcb7effc8a70125fe2768bf2fe9f2c05423141425289bb7fc3daab2dfb2419b9
+
+The reference archive was statically inspected. No installer, APK or native payload
+from it is executed or redistributed by this core. It includes separately authored
+Zygisk Next, LSPosed, HMA-OSS, OhMyKeymint and Play Integrity Fix bundles; their
+runtime injection and attestation behavior are not implemented or attested by this
+component. Supplied key material and private app-list configuration are not bundled.
+This notice records provenance; it does not claim endorsement by any upstream author.

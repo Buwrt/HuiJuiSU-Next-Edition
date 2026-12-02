@@ -1,0 +1,116 @@
+name: Build verified HUI LKM targets
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main", "polish/v3"]
+    paths:
+      - "kernel/src/hui_main.c"
+      - "kernel/src/Makefile"
+      - "kernel/build_all_kmi.sh"
+      - "kernel/tools/**"
+      - ".github/workflows/build_all_kos.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Outputs are source-branch build candidates, never a universal device claim.
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - branch: android12-5.10
+            runner: ubuntu-22.04
+            clang: 14
+          - branch: android13-5.10
+            runner: ubuntu-22.04
+            clang: 14
+          - branch: android13-5.15
+            runner: ubuntu-22.04
+            clang: 14
+          - branch: android14-5.15
+            runner: ubuntu-22.04
+            clang: 14
+          - branch: android14-6.1
+            runner: ubuntu-24.04
+            clang: 18
+          - branch: android15-6.6
+            runner: ubuntu-24.04
+            clang: 18
+          - branch: android16-6.12
+            runner: ubuntu-24.04
+            clang: 18
+          - branch: android17-6.18
+            runner: ubuntu-24.04
+            clang: 18
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev dwarves \
+            clang-${{ matrix.clang }} lld-${{ matrix.clang }} llvm-${{ matrix.clang }} \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+      - name: Fetch target source
+        env:
+          TARGET_BRANCH: ${{ matrix.branch }}
+        run: |
+          git clone --depth=1 --branch "$TARGET_BRANCH" https://android.googlesource.com/kernel/common common
+          git -C common rev-parse HEAD
+      - name: Configure target kernel
+        run: |
+          make -C common ARCH=arm64 LLVM=-${{ matrix.clang }} gki_defconfig
+          # Keep ABI, CFI, stack protection and signature settings from target config.
+          # A candidate for another device must be rebuilt with that device's config.
+          grep -qx 'CONFIG_MODULES=y' common/.config
+          grep -qx 'CONFIG_MODVERSIONS=y' common/.config
+      - name: Build target symbol CRCs
+        run: |
+          mkdir -p kernel/outputs_built/${{ matrix.branch }}
+          make -C common ARCH=arm64 LLVM=-${{ matrix.clang }} -j2 vmlinux \
+            > kernel/outputs_built/${{ matrix.branch }}/vmlinux.log 2>&1 || {
+              tail -80 kernel/outputs_built/${{ matrix.branch }}/vmlinux.log
+              exit 1
+            }
+          if [ ! -s common/Module.symvers ] && [ -s common/vmlinux.symvers ]; then
+            cp common/vmlinux.symvers common/Module.symvers
+          fi
+          test -s common/Module.symvers
+          make -C common ARCH=arm64 LLVM=-${{ matrix.clang }} modules_prepare
+      - name: Build and verify HUI candidate
+        env:
+          TARGET_BRANCH: ${{ matrix.branch }}
+          HUI_LLVM: -${{ matrix.clang }}
+          BUILD_JOBS: 2
+        run: |
+          KEY="${TARGET_BRANCH^^}"
+          KEY="${KEY//-/_}"
+          KEY="${KEY//./}"
+          env "KMI_${KEY}_TREE=$PWD/common" bash kernel/build_all_kmi.sh "$TARGET_BRANCH"
+          cp common/.config kernel/outputs_built/"$TARGET_BRANCH"/target.config
+          cp common/include/config/kernel.release kernel/outputs_built/"$TARGET_BRANCH"/target.release
+      - name: Upload verified candidate and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: HUI_LKM_${{ matrix.branch }}
+          path: |
+            kernel/outputs_built/${{ matrix.branch }}/*.ko
+            kernel/outputs_built/${{ matrix.branch }}/*.json
+            kernel/outputs_built/${{ matrix.branch }}/target.*
+          if-no-files-found: error
+      - name: Upload build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HUI_LKM_logs_${{ matrix.branch }}
+          path: kernel/outputs_built/${{ matrix.branch }}/*.log
+          if-no-files-found: ignore

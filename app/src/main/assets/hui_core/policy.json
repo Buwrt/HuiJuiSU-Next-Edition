@@ -1,0 +1,19 @@
+{
+  "protocol": 1,
+  "backgroundPolling": false,
+  "automaticPackageInstall": false,
+  "automaticModuleInstall": false,
+  "automaticRootPolicyChanges": false,
+  "runtimeSnapshotMinIntervalMs": 10000,
+  "runtimeSnapshotTimeoutMs": 5000,
+  "maxDiagnosticChars": 16384,
+  "recoveryAvailable": true,
+  "capabilities": [
+    "resource_integrity",
+    "recovery",
+    "local_privacy_audit",
+    "module_inventory",
+    "wireless_debugging_off"
+  ],
+  "isolationApi": null
+}

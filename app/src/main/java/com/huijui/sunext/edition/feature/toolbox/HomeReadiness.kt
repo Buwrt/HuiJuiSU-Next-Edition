@@ -1,0 +1,44 @@
+package com.huijui.sunext.edition.feature.toolbox
+
+import com.huijui.sunext.edition.core.root.*
+
+internal enum class HomeNextStep { CHECK_ROOT, MODULES, DIAGNOSTICS }
+
+/** Guidance uses fresh observations; a cached success is not a live guarantee. */
+internal data class HomeReadiness(
+    val title: String, val detail: String, val nextStep: HomeNextStep,
+    val nextLabel: String, val rootReady: Boolean, val policyLabel: String,
+    val moduleLabel: String, val grantedCount: Int?
+)
+
+internal fun assessHomeReadiness(
+    status: HuiRootStatus, health: RootProbeHealth,
+    policies: RootPolicyState, nowElapsedMs: Long
+): HomeReadiness {
+    val plan = RootMigrationPlan.assess(status, health, nowElapsedMs)
+    val confirmed = (policies as? RootPolicyState.Confirmed)
+        ?.takeIf { plan.rootCommandsReady && it.manager == plan.provider }
+    val policyLabel = when {
+        !plan.rootCommandsReady -> "先确认当前 Root"
+        !plan.policyAdapterAvailable -> "授权由原管理器处理"
+        confirmed != null -> "已核验 ${confirmed.packages.size} 项授权"
+        else -> "进入后读取当前授权"
+    }
+    val moduleLabel = when {
+        !plan.rootCommandsReady -> "先确认当前 Root"
+        ModuleInstallBackend.forManager(plan.provider) != null -> "按当前后端读取与管理"
+        plan.provider in setOf(RootManager.HUIJUI, RootManager.HUIJUI_ULTRA) -> "HUI 安装协议尚未接入"
+        else -> "需先确认受支持后端"
+    }
+    fun guidance(title: String, detail: String, next: HomeNextStep, label: String) = HomeReadiness(
+        title, detail, next, label, plan.rootCommandsReady, policyLabel, moduleLabel, confirmed?.packages?.size
+    )
+    return when {
+        health.outcome == RootProbeOutcome.CHECKING -> guidance("正在核验当前权限", "如出现授权弹窗，请在原管理器中确认。硬件信息、外观备份与本地诊断仍可使用。", HomeNextStep.CHECK_ROOT, "查看检查进度")
+        status is HuiRootStatus.Locked -> guidance("先处理授权环境限制", health.detail, HomeNextStep.DIAGNOSTICS, "打开本地诊断")
+        status is HuiRootStatus.Working && health.isVerified && !plan.rootCommandsReady -> guidance("上次检查已过期", "旧的成功记录不能证明当前仍可执行 Root 命令，使用进阶操作前请重新检查。", HomeNextStep.CHECK_ROOT, "重新检查 Root")
+        !plan.rootCommandsReady -> guidance("先确认 Root，其他工具仍可用", "在原管理器允许 Hypriv 使用 Root 后重新检查；外观备份、本地诊断和设备信息无需 Root。", HomeNextStep.CHECK_ROOT, "检查权限与兼容性")
+        ModuleInstallBackend.forManager(plan.provider) == null -> guidance("Root 可用，后端能力需确认", "命令权限已确认；模块与其他应用授权需按实际后端能力处理，不会自动切换或覆盖原方案。", HomeNextStep.CHECK_ROOT, "查看兼容范围")
+        else -> guidance("可以开始日常管理", "最近检查已确认 ${plan.providerName} 的 Root 命令通道。模块操作仍会独立核对实际执行结果。", HomeNextStep.MODULES, "查看当前模块")
+    }
+}

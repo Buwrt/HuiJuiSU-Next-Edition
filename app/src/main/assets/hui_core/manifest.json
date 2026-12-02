@@ -1,0 +1,19 @@
+{
+  "id": "hui_core",
+  "name": "HUI Core",
+  "version": "v2.0Plus",
+  "versionCode": 200,
+  "protocol": 1,
+  "builtin": true,
+  "execution": "event-driven",
+  "resources": [
+    {
+      "path": "policy.json",
+      "sha256": "0e40016b13b932c26d2cfb3dbf71f1388e8139b44340863248a361f0ebd2ae8f"
+    },
+    {
+      "path": "NOTICE.txt",
+      "sha256": "3f3f2a18fca6746944276abd5a328c0b15f2c1b32f6b5030b237582ae057b977"
+    }
+  ]
+}

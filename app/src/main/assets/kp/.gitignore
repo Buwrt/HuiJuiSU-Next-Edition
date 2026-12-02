@@ -1,0 +1,21 @@
+# KernelPatch 二进制由 kernel/tools/fetch_kernelpatch.py 从
+# https://github.com/bmax121/KernelPatch/releases 拉取，不入库。
+kpimg
+kptools
+libkptools.so
+libkpatch.so
+*.ko
+*.version
+SHA256SUMS
+
+# 修补过程产物
+kernel
+kernel.ori
+kernel.unpatched
+kernel_dtb
+ramdisk.cpio
+new-boot.img
+ori.img
+unpack/
+verify/
+work/

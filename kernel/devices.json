@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "architecture": "arm64",
+  "coverage": "Source profiles only. ROM-specific release, config and symbol CRCs are required before building or loading.",
+  "devices": [
+    {
+      "id": "ares",
+      "name": "Redmi K40 Gaming / K40 Game Enhanced Edition",
+      "source_url": "https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/ares-r-oss",
+      "source_branch": "ares-r-oss",
+      "source_android": "Android 11",
+      "device_verified": false
+    },
+    {
+      "id": "sagit",
+      "name": "Xiaomi Mi 6",
+      "source_url": "https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/sagit-p-oss",
+      "source_branch": "sagit-p-oss",
+      "source_android": "Android 9",
+      "device_verified": false
+    },
+    {
+      "id": "raphael",
+      "name": "Redmi K20 Pro",
+      "source_url": "https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/raphael-p-oss",
+      "source_branch": "raphael-p-oss",
+      "source_android": "Android 9",
+      "device_verified": false
+    }
+  ]
+}

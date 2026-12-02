@@ -1,0 +1,57 @@
+# Android 构建产物
+build/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# 内核编译产物
+kernel/*.o
+kernel/*.ko
+kernel/*.mod
+kernel/*.mod.c
+kernel/*.cmd
+kernel/*.symvers
+kernel/*.order
+kernel/.tmp_versions/
+kernel/hui/*.o
+kernel/hui/*.cmd
+
+# 系统文件
+.DS_Store
+*.log
+.gradle/
+ramdisk_extracted/
+ramdisk.cpio
+*.bak
+core/root/native/external/**/tests/
+core/root/native/external/**/*.pdf
+core/root/native/external/**/*.bz2
+core/root/native/external/bzip2/manual.*
+
+# 自签密钥材料：默认全部忽略，只允许在私库用 git add -f 显式提交。
+# 公开库严禁包含 signing/、*.jks、*.p12、keystore.properties 中任何一项。
+signing/
+*.p12
+keystore.properties
+
+# 🚀 编译产物与临时缓存
+app/.cxx/
+core/root/native/build_linux/
+pc_patch/
+A
+Compilation
+Get
+Run
+*.o
+*.a
+*.so
+local.properties
+
+# Historical release outputs and Python tool caches
+/kernel/src/init_boot.img
+/kernel/src/hui_manager.zip
+/kernel/tools/__pycache__/
+/final_package/
+/release_files/
+/release-notes.txt

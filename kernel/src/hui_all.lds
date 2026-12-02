@@ -1,0 +1,50 @@
+SECTIONS {
+	__patchable_function_entries : { *(__patchable_function_entries) }
+	.text : {
+		$x.cfi_jt = . + 0x2dc4;
+		$x.cfi_jt = . + 0x2dcc;
+		$x.cfi_jt = . + 0x2dd4;
+		$x.cfi_jt = . + 0x2e14;
+		$x.cfi_jt = . + 0x2e1c;
+		$x.cfi_jt = . + 0x2e24;
+		$x.cfi_jt = . + 0x2e2c;
+		$x.cfi_jt = . + 0x2e34;
+		$x.cfi_jt = . + 0x2e3c;
+		$x.cfi_jt = . + 0x2e44;
+		$x.cfi_jt = . + 0x2e4c;
+		$x.cfi_jt = . + 0x2e54;
+		$x.cfi_jt = . + 0x2e5c;
+		$x.cfi_jt = . + 0x2e64;
+		$x.cfi_jt = . + 0x2e6c;
+		$x.cfi_jt = . + 0x2e74;
+		$x.cfi_jt = . + 0x2e7c;
+		$x.cfi_jt = . + 0x2e84;
+		$x.cfi_jt = . + 0x2e8c;
+		$x.cfi_jt = . + 0x2e94;
+		$x.cfi_jt = . + 0x2e9c;
+		$x.cfi_jt = . + 0x2eac;
+		$x.cfi_jt = . + 0x2edc;
+		$x.cfi_jt = . + 0x2eec;
+		$x.cfi_jt = . + 0x2ef4;
+		$x.cfi_jt = . + 0x2efc;
+		$x.cfi_jt = . + 0x2f0c;
+		$x.cfi_jt = . + 0x2f1c;
+		$x.cfi_jt = . + 0x2f24;
+		$x.cfi_jt = . + 0x2f2c;
+		$x.cfi_jt = . + 0x2f34;
+		$x.cfi_jt = . + 0x2f3c;
+		$x.cfi_jt = . + 0x2f44;
+		$x.cfi_jt = . + 0x2f4c;
+		$x.cfi_jt = . + 0x2f54;
+		$x.cfi_jt = . + 0x2f5c;
+		$x.cfi_jt = . + 0x2f64;
+		$x.cfi_jt = . + 0x2f6c;
+		$x.cfi_jt = . + 0x2f74;
+		$x.cfi_jt = . + 0x2f7c;
+		$x.cfi_jt = . + 0x2f84;
+		$x.cfi_jt = . + 0x2f8c;
+		$x.cfi_jt = . + 0x2f94;
+		$x.cfi_jt = . + 0x2f9c;
+		$x.cfi_jt = . + 0x2fa4;
+	}
+}

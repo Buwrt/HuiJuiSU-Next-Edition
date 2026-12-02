@@ -1,0 +1,184 @@
+package com.huijui.sunext.edition.core.root
+
+import android.content.Context
+import java.io.File
+
+/**
+ * 内核级 Root 的落地入口：把 kpimg 注入原厂启动镜像里的 kernel。
+ *
+ * 用户路径：
+ *  1. 选择原厂 boot.img（或少数设备的 init_boot.img）；
+ *  2. 本类在 App 私有目录调用 kptools 完成「解包 → 校验 KALLSYMS → 注入 kpimg → 重打包」；
+ *  3. 导出 new-boot.img，用户用 fastboot 刷回 boot/init_boot 分区；
+ *  4. 重启后 KernelPatch 在线，SuperKey 生效，即可加载 KPM。
+ *
+ * 注意：修补过程本身不需要 Root；直接刷回分区（flash）需要已获得 Root。
+ * 内核二进制 kpimg / kptools 不入库，由 kernel/tools/fetch_kernelpatch.py 拉取。
+ */
+internal object KernelPatchBootPatcher {
+
+    enum class BootTarget(val label: String) {
+        BOOT("boot"),
+        INIT_BOOT("init_boot")
+    }
+
+    data class PatchResult(
+        val ok: Boolean,
+        val message: String,
+        val patched: File? = null,
+        val log: String = ""
+    )
+
+    private val ASSETS = listOf(
+        "kptools", "kpimg",
+        "boot_patch.sh", "boot_unpatch.sh", "boot_extract.sh", "util_functions.sh"
+    )
+
+    private val WORK_ARTIFACTS = listOf(
+        "kernel", "kernel.ori", "kernel.unpatched", "kernel_dtb",
+        "ramdisk.cpio", "new-boot.img", "ori.img", "unpack", "verify"
+    )
+
+    /** 把 assets/kp 下的工具与脚本释放到 filesDir/kp，并赋予可执行权限。 */
+    fun prepare(context: Context, log: (String) -> Unit = {}): File? {
+        val dir = File(context.filesDir, "kp").apply { mkdirs() }
+        for (name in ASSETS) {
+            val out = File(dir, name)
+            runCatching {
+                context.assets.open("kp/$name").use { input ->
+                    out.outputStream().use { input.copyTo(it) }
+                }
+            }.onFailure {
+                log("缺少内核资产 kp/$name，请先运行 kernel/tools/fetch_kernelpatch.py")
+            }
+        }
+        val kptools = File(dir, "kptools")
+        val kpimg = File(dir, "kpimg")
+        if (!kptools.isFile || !kpimg.isFile) {
+            log("kpimg / kptools 未就绪，已停止修补（不会产出半成品镜像）")
+            return null
+        }
+        if (!kptools.setExecutable(true, true)) {
+            log("kptools 无法设置可执行权限")
+            return null
+        }
+        for (name in listOf("boot_patch.sh", "boot_unpatch.sh", "boot_extract.sh")) {
+            File(dir, name).setExecutable(true, true)
+        }
+        return dir
+    }
+
+    /** 清理上一轮修补残留，避免上游脚本因 kernel 已存在而跳过解包。 */
+    private fun clean(dir: File) {
+        WORK_ARTIFACTS.forEach { name ->
+            val f = File(dir, name)
+            if (f.isDirectory) f.deleteRecursively() else f.delete()
+        }
+        File(dir, "work").deleteRecursively()
+    }
+
+    /**
+     * 修补一份原厂镜像，产出 new-boot.img（不刷写）。
+     * 首次安装走这条：把产物交给用户用 fastboot 刷入。
+     */
+    fun patch(
+        context: Context,
+        superKey: String,
+        stock: File,
+        target: BootTarget,
+        log: (String) -> Unit = {}
+    ): PatchResult {
+        SuperKeyVault.validate(superKey)?.let { return PatchResult(false, it) }
+        if (!stock.isFile || stock.length() < 4096) {
+            return PatchResult(false, "原厂镜像无效或过小")
+        }
+        val dir = prepare(context, log)
+            ?: return PatchResult(false, "内核资产缺失，无法修补")
+        clean(dir)
+
+        val work = File(dir, "work").apply { mkdirs() }
+        val image = File(work, "stock.img")
+        stock.copyTo(image, overwrite = true)
+
+        val argv = listOf(
+            "sh", File(dir, "boot_patch.sh").absolutePath,
+            superKey, image.absolutePath, "false"
+        )
+        val result = BoundedProcessRunner.run(
+            argv, timeoutMs = 180_000, mergeError = true,
+            maxOutputBytes = 64 * 1024, maxLines = 512,
+            launcher = { command, merge ->
+                ProcessBuilder(command)
+                    .directory(dir)
+                    .redirectErrorStream(merge)
+                    .apply {
+                        environment().remove("PATCHVBMETAFLAG")
+                        environment().remove("KEEPVERITY")
+                        environment().remove("KEEPFORCEENCRYPT")
+                    }
+                    .start()
+            }
+        )
+        val output = listOfNotNull(
+            result.stdout.takeIf { it.isNotBlank() },
+            result.diagnostic
+        ).joinToString("\n")
+        log(output)
+
+        val patched = File(dir, "new-boot.img")
+        if (!result.success || !patched.isFile || patched.length() == 0L) {
+            return PatchResult(false, "内核修补失败：${result.diagnostic ?: "退出码 ${result.exitCode}"}", log = output)
+        }
+        return PatchResult(
+            ok = true,
+            message = "已生成 ${target.label} 修补镜像（${patched.length() / 1024} KB），请用 fastboot 刷入",
+            patched = patched,
+            log = output
+        )
+    }
+
+    /**
+     * 已经取得 Root 时，直接把补丁刷回块设备（用于更新/重装）。
+     * blockDev 必须是 /dev/block/... 下的真实分区路径。
+     */
+    suspend fun flash(
+        context: Context,
+        superKey: String,
+        blockDev: String,
+        target: BootTarget,
+        log: (String) -> Unit = {}
+    ): PatchResult {
+        SuperKeyVault.validate(superKey)?.let { return PatchResult(false, it) }
+        if (!blockDev.startsWith("/dev/block/")) {
+            return PatchResult(false, "非法分区路径：$blockDev")
+        }
+        val dir = prepare(context, log)
+            ?: return PatchResult(false, "内核资产缺失，无法刷写")
+        clean(dir)
+
+        val cmd = "cd '${dir.absolutePath}' && sh '${dir.absolutePath}/boot_patch.sh' " +
+            "'$superKey' '$blockDev' true"
+        val result = RootExec.run(cmd, 180L)
+        log(result.out)
+        if (!result.ok) {
+            return PatchResult(false, "刷写失败（code=${result.code}）：${result.out.take(300)}", log = result.out)
+        }
+        return PatchResult(true, "已刷回 ${target.label} 分区，重启后生效", log = result.out)
+    }
+
+    /** 定位当前启动分区，返回 "路径|boot|init_boot" 或 null。 */
+    suspend fun resolveBootTarget(context: Context): String? {
+        val dir = prepare(context) ?: return null
+        val result = HuijuiShell.exec(
+            "cd '${dir.absolutePath}' && sh '${dir.absolutePath}/boot_extract.sh' false",
+            useCache = false, timeoutMs = 15_000
+        )
+        if (!result.isSuccess) return null
+        val path = result.out.firstOrNull { it.startsWith("BOOTIMAGE=") }
+            ?.removePrefix("BOOTIMAGE=")?.trim().orEmpty()
+        val kind = result.out.firstOrNull { it.startsWith("BOOTIMAGE_KIND=") }
+            ?.removePrefix("BOOTIMAGE_KIND=")?.trim().orEmpty()
+        if (path.isEmpty() || !path.startsWith("/dev/")) return null
+        return "$path|${kind.ifEmpty { "boot" }}"
+    }
+}

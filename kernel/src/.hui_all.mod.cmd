@@ -1,0 +1,1 @@
+savedcmd_/home/xiaomi/HuiJuiSU-Next-Edition/kernel/src/hui_all.mod := printf '%s\n'   hui_main.o | awk '!x[$$0]++ { print("/home/xiaomi/HuiJuiSU-Next-Edition/kernel/src/"$$0) }' > /home/xiaomi/HuiJuiSU-Next-Edition/kernel/src/hui_all.mod

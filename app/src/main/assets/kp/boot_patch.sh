@@ -1,0 +1,104 @@
+#!/system/bin/sh
+#######################################################################################
+# HuiJuiSU Next Edition · KernelPatch 内核镜像修补脚本
+#
+# 上游：bmax121/APatch 的 app/src/main/assets/boot_patch.sh
+# 目标：把 kpimg 注入原厂 boot（或少数设备的 init_boot）里的 Linux kernel，
+#       用户只需刷回这一份镜像，重启后即获得内核级 Root，并可加载 KPM。
+#
+# 用法：boot_patch.sh <SuperKey> <bootimage|块设备> [true|false] [kptools 额外参数]
+#   true  = 直接刷回目标分区（需要已获得 Root 的 shell）
+#   false = 只产出 new-boot.img，由用户用 fastboot 刷入（首次安装走这条）
+#
+# 工作目录需要：kptools（可执行）、kpimg、util_functions.sh、本脚本
+#
+# 与上游的关键差异（安全修复）：
+#   · SuperKey 强制非空、长度 8..63、拒绝 "su"/"superkey"/"12345678" 等弱口令；
+#   · 永远显式传 -S "$SUPERKEY" 写入内核，绝不省略该参数；
+#     上游在 key == "su" 时会省略 -S，等价于把固定指纹写进每一份镜像，
+#     这正是 FolkPatch 4.3~V5.0-KP-0.13.8 硬编码默认 SuperKey 提权漏洞的成因。
+#   · 不修改 ramdisk、不注入 init 包装、不依赖 LKM，避免 KernelSU 式特征。
+#######################################################################################
+
+. ./util_functions.sh
+
+echo "****************************"
+echo " HuiJuiSU · KernelPatch 内核修补"
+echo "****************************"
+
+SUPERKEY="$1"
+BOOTIMAGE="$2"
+FLASH_TO_DEVICE="${3:-false}"
+[ "$FLASH_TO_DEVICE" = "true" ] && shift 3 || { FLASH_TO_DEVICE=false; shift 2; }
+
+# ---------- SuperKey 强校验 ----------
+[ -n "$SUPERKEY" ] || abort "SuperKey 不能为空"
+[ "${#SUPERKEY}" -ge 8 ] || abort "SuperKey 至少 8 位"
+[ "${#SUPERKEY}" -lt 64 ] || abort "SuperKey 不能超过 63 位"
+case "$SUPERKEY" in
+  su|superkey|12345678|password|huijuisu|apatch)
+    abort "拒绝使用默认/弱 SuperKey，请设置只有你知道的密钥" ;;
+esac
+case "$SUPERKEY" in
+  *[!A-Za-z0-9_.-]*)
+    abort "SuperKey 仅允许字母、数字、下划线、点、连字符" ;;
+esac
+
+[ -e "$BOOTIMAGE" ] || abort "目标镜像不存在：$BOOTIMAGE"
+[ -x ./kptools ] || abort "kptools 未释放或不可执行"
+[ -f ./kpimg ] || abort "kpimg 内核补丁镜像缺失（请先运行 fetch_kernelpatch.py）"
+
+# ---------- 解包 ----------
+if [ ! -f kernel ]; then
+  echo "- 解包启动镜像"
+  ./kptools unpack "$BOOTIMAGE" "$@" || abort "解包失败"
+fi
+
+# ---------- 内核存在性 / 分区口径校验 ----------
+[ -s kernel ] || {
+  [ "${BOOTIMAGE_KIND:-boot}" = "init_boot" ] && \
+    abort "该 init_boot 镜像不含 kernel，标准 GKI 设备请改刷 boot 分区，禁止刷入修补产物"
+  abort "镜像内未找到 kernel，已停止修补"
+}
+
+kallsyms_out=$(./kptools -i kernel -f 2>&1)
+kallsyms_rc=$?
+[ "$kallsyms_rc" -eq 0 ] || abort "内核信息读取失败：$kallsyms_out"
+printf '%s\n' "$kallsyms_out" | grep -q 'CONFIG_KALLSYMS=y' || \
+  abort "内核未开启 CONFIG_KALLSYMS，KernelPatch 无法定位符号，已停止修补"
+
+if ./kptools -i kernel -l 2>/dev/null | grep -q 'patched=false'; then
+  echo "- 备份原厂镜像为 ori.img"
+  cp "$BOOTIMAGE" ori.img 2>/dev/null || true
+fi
+
+mv kernel kernel.ori
+
+# ---------- 注入 kpimg（显式写入用户 SuperKey） ----------
+echo "- 注入 KernelPatch 核心镜像（kpimg）"
+./kptools -p -i kernel.ori -S "$SUPERKEY" -k kpimg -o kernel "$@" || \
+  abort "内核注入失败，已保留 kernel.ori，请勿刷入"
+
+echo "- 重新打包启动镜像"
+./kptools repack "$BOOTIMAGE" || abort "重打包失败"
+
+if ! ./kptools -i kernel.ori -f 2>/dev/null | grep -q 'CONFIG_KALLSYMS_ALL=y'; then
+  echo "- 警告：内核未开启 CONFIG_KALLSYMS_ALL，可能无法正常启动"
+  echo "- 请务必保留原厂 boot/init_boot 备份以便恢复"
+fi
+
+[ -f new-boot.img ] && [ -s new-boot.img ] || abort "new-boot.img 未生成，拒绝后续操作"
+
+# ---------- 刷写或导出 ----------
+if [ "$FLASH_TO_DEVICE" = "true" ]; then
+  [ -b "$BOOTIMAGE" ] || [ -c "$BOOTIMAGE" ] || abort "直接刷写需要块设备路径"
+  echo "- 刷回 $BOOTIMAGE"
+  flash_image new-boot.img "$BOOTIMAGE" || abort "刷写失败"
+  echo "- 刷写完成，重启后生效"
+else
+  echo "- 已生成修补镜像：new-boot.img"
+  echo "- 请用 fastboot flash boot new-boot.img（或对应 init_boot）刷入"
+fi
+
+echo "- 完成：SuperKey 已写入内核，KPM 能力已就绪"
+true
