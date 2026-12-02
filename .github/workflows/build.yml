@@ -77,7 +77,17 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:assembleRelease 2>&1 \
+            | tee "$RUNNER_TEMP/gradle-build.log"
+
+      - name: 上传构建日志（失败也保留，便于定位）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HuiJuiSU-build-log
+          path: ${{ runner.temp }}/gradle-build.log
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: 校验签名并归档双包
         run: |
