@@ -86,6 +86,15 @@ fun KernelPatchInstallScreen(
     var kpimgUri by remember { mutableStateOf<Uri?>(null) }
     var restoreUri by remember { mutableStateOf<Uri?>(null) }
     var superKey by remember { mutableStateOf(SuperKeyVault.get(context).orEmpty()) }
+    // 用户可能只是想把已刷入内核（APatch / FolkPatch / 本应用上次修补）的 SuperKey
+    // 补进来，让 SuperCall 认证通过、首页显示「工作中」。以前只有点「下一步」
+    // 才保存，改完直接返回首页不会生效；这里在后台即时持久化有效值。
+    LaunchedEffect(superKey) {
+        val k = superKey.trim()
+        if (SuperKeyVault.validate(k) == null) {
+            withContext(Dispatchers.IO) { SuperKeyVault.put(context, k) }
+        }
+    }
     var kpExpanded by remember { mutableStateOf(true) }
     var restoreExpanded by remember { mutableStateOf(false) }
     var isRunning by remember { mutableStateOf(false) }
@@ -337,7 +346,8 @@ fun KernelPatchInstallScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(HuiSpace.s)) {
                         ZakoText("SuperKey（首次修补必填）", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         ZakoText(
-                            "8–63 位，字母 / 数字 / _ . -，禁止 su 等默认口令。会加密保存在本机，并写入修补后的内核。",
+                            "8–63 位，字母 / 数字 / _ . -，禁止 su 等默认口令。会加密保存在本机，并写入修补后的内核。" +
+                                "若当前内核由 APatch / FolkPatch 修补，这里必须填当时用的同一个 SuperKey，否则 SuperCall 认证不通过、首页不会显示「工作中」。",
                             color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
                         )
                         OutlinedTextField(

@@ -44,7 +44,9 @@ data class RootMigrationPlan(
                 rootCommandsReady = working != null,
                 provider = provider,
                 policyAdapterAvailable = working != null && HuijuiDeviceBridge.supportsPolicyManagement(provider),
-                nativeCommandChannel = working?.engine in setOf(HuiEngine.HUI_NATIVE, HuiEngine.HUI_ALONGSIDE)
+                nativeCommandChannel = working?.engine in setOf(
+                    HuiEngine.KERNEL_PATCH, HuiEngine.HUI_NATIVE, HuiEngine.HUI_ALONGSIDE
+                )
             )
         }
     }

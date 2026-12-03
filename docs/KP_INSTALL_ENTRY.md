@@ -247,4 +247,58 @@ UI 先 `File.isFile` / `length()`（**stat，不检查权限位**）拿到大小
 大括号平衡，脚本与 Kotlin 均确认包含 `chmod 0644` / `cacheDir` 副本逻辑；
 Kotlin 编译由两库 GitHub Actions 实际构建验证。
 
+## 状态机修复：刷入修补内核后应显示「工作中」而不是「引擎未响应」
 
+### 现象
+
+真机同一台设备同时装了 FolkPatch 与 HuiJuiSU：
+
+- FolkPatch 首页：`工作中 / 版本: 115404 / 内核补丁版本 0.13.9 / su /system/bin/su`
+- HuiJuiSU 首页：`引擎未响应`（琥珀色）
+
+用户预期「修补之后应该和 FolkPatch 一样有『工作中』字样」。
+
+### 根因（两层，都不是刷机失败）
+
+1. **流程层**：「选择要修补的镜像」只是**产出** `new-boot.img`，
+   必须再用 `fastboot flash boot` 刷回并**重启**，KernelPatch 内核才真正跑起来。
+   脚本跑完 ≠ 内核已激活。图里 FolkPatch 能显示「工作中」，是因为它修补的
+   内核早就刷进去了。
+2. **代码层（真正的缺陷）**：`RootEngineVerifier` / `RootStatusRepository`
+   的状态机是旧 HUI LKM / helper 时代留下的，只认 `usedHuiHelper`。
+   KernelPatch 走的是 **SuperCall 应用线程原地提权**，`usedHuiHelper=false`，
+   于是 `huiRootVerified=false`；而 `RootManagerDetector` 又把
+   `KernelPatchBackend.isReady()` 判成 `HUIJUI`，`classifyEngine` 落到
+   `HUI_STALE` → 标题「引擎未响应」。
+   **即使已经刷入自己修补的镜像并重启，旧版也会一直显示「引擎未响应」。**
+   之前的 `KernelPatchBackend.isReady()` 只在管理器识别里用到，从未接进状态机。
+
+### 修复（本轮）
+
+| 文件 | 改动 |
+| --- | --- |
+| `RootEngineVerifier.kt` | `EngineStatus` 增加 `kernelPatchActive` / `kernelPatchVersion`；`checkStatus()` 末尾调用 `KernelPatchBackend.isReady()` + `kernelPatchVersion()` 带回 SuperCall 证据 |
+| `RootStatusRepository.kt` | 新增 `HuiEngine.KERNEL_PATCH`，`classifyEngine` **优先**判定；SuperCall 通过时不再被 `id` 命令超时拖成「状态待确认」、也不落入 NotRooted；`describe` 输出「KernelPatch 内核在线 · 补丁 0.13.9 · SuperCall 认证通过 · 版本码 xxxxx · KPM 就绪」 |
+| `RootMigrationPlan.kt` | `KERNEL_PATCH` 计入 `nativeCommandChannel` |
+| `ToolboxScreen.kt` | 标题 `工作中 (KernelPatch)`、绿色；副标题直接展示版本详情；`HUI_STALE` 提示改为「未激活或 SuperKey 不匹配，填入刷入时用的同一 SuperKey 后点右上角刷新」 |
+| `KernelPatchInstallScreen.kt` | SuperKey 输入**即时**安全保存（以前只有点「下一步」才存）；说明补「必须与已刷入内核的 SuperKey 一致」 |
+| `HuiStrings.kt` | 新标题补繁体 / 英文映射 |
+
+视觉仍是本软件深色玻璃 UI，只把状态文案与 FolkPatch 的「工作中」对齐，
+不照搬浅色 Material 卡片。
+
+### 为什么 SuperKey 很关键
+
+所有 SuperCall 都必须用**刷进内核时烧入的那个 SuperKey** 认证，本项目
+不提供任何默认密钥回退（FolkPatch 4.3~V5.0-KP-0.13.8 的硬编码 `"su"` 漏洞
+正是这么来的）。因此：
+
+- 刷入本应用修补的镜像 → 用修补时填的 SuperKey → 重启后显示「工作中 (KernelPatch)」
+- 当前内核由 **APatch / FolkPatch** 修补 → 在「修补 / 安装」页填入**它们当时用的**
+  同一个 SuperKey，回首页点右上角刷新，同样会显示「工作中 (KernelPatch)」
+- 若那个管理器用的是默认 `"su"`，本应用的安全策略**拒绝保存该弱密钥**，
+  只能用本应用重新修补并刷入自己的密钥
+- 密钥不匹配时不会伪造「工作中」，而是给出可操作提示
+
+版本码 `sc_kp_ver` 与 FolkPatch 首页「版本: 115404」同源；补丁版本
+`0.13.9` 与 `kpimg` / `kp_version.h` 一致。

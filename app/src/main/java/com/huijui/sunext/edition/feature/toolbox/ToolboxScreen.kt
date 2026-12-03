@@ -580,6 +580,7 @@ private fun statusColor(status: HuiRootStatus): Color = when (status) {
     HuiRootStatus.NotRooted -> Color(0xFFEF4444)
     is HuiRootStatus.Locked -> Color(0xFFFFC107)
     is HuiRootStatus.Working -> when (status.engine) {
+        HuiEngine.KERNEL_PATCH -> Color(0xFF81C784)  // 内核级：绿（与 FolkPatch「工作中」一致）
         HuiEngine.HUI_NATIVE -> Color(0xFF81C784)   // 纯血：绿
         HuiEngine.HUI_ALONGSIDE -> Color(0xFF00E5FF) // 叠加：青
         HuiEngine.HUI_STALE -> Color(0xFFFFC107)     // 残留：琥珀
@@ -592,6 +593,7 @@ private fun statusTitle(status: HuiRootStatus): String = when (status) {
     HuiRootStatus.NotRooted -> "未取得 Root"
     is HuiRootStatus.Locked -> "已锁定"
     is HuiRootStatus.Working -> when (status.engine) {
+        HuiEngine.KERNEL_PATCH -> "工作中 (KernelPatch)"
         HuiEngine.HUI_NATIVE -> "工作中 (HUI)"
         HuiEngine.HUI_ALONGSIDE -> "工作中 (HUI · ${managerLabel(status.manager)})"
         HuiEngine.HUI_STALE -> "引擎未响应"
@@ -610,7 +612,13 @@ private fun subtitled(status: HuiRootStatus): String = when (status) {
     HuiRootStatus.Unknown -> "正在探测底层引擎"
     HuiRootStatus.NotRooted -> "点此修补 boot / init_boot，刷回后即可取得内核级 Root"
     is HuiRootStatus.Locked -> "作弊哨兵已触发 · ${EnvironmentPurge.remainingLockText()}"
-    is HuiRootStatus.Working -> if (status.engine == HuiEngine.HUI_STALE) {
-        "${status.detail} · KernelPatch 内核未激活，请在「修补 / 安装」导出镜像并用 fastboot 刷入"
-    } else status.detail
+    is HuiRootStatus.Working -> when (status.engine) {
+        // 内核级形态：直接展示版本 / SuperCall / KPM 详情，和 FolkPatch 的「工作中」对应
+        HuiEngine.KERNEL_PATCH -> status.detail
+        HuiEngine.HUI_STALE ->
+            "${status.detail} · KernelPatch 未激活或 SuperKey 不匹配；" +
+                "请在「修补 / 安装」填入刷入时用的同一 SuperKey 后点右上角刷新，" +
+                "或导出镜像用 fastboot 刷入并重启"
+        else -> status.detail
+    }
 }

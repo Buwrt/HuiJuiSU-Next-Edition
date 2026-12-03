@@ -28,6 +28,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 现在分成四个互斥形态：
  */
 enum class HuiEngine {
+    /** 内核级：KernelPatch SuperCall 认证通过（刷入修补 boot 并重启后的正常形态）。 */
+    KERNEL_PATCH,
+
     /** 纯血：HUI socket 有响应，且没有别的管理器插一脚。 */
     HUI_NATIVE,
 
@@ -127,7 +130,7 @@ object RootStatusRepository {
         // The shared worker is independent of any one screen, but remains bounded.
         val observation = withTimeoutOrNull(PROBE_TIMEOUT_MS) {
             val engine = RootEngineVerifier.checkStatus()
-            val provider = if (engine.isWorking && engine.observationComplete) {
+            val provider = if ((engine.isWorking || engine.kernelPatchActive) && engine.observationComplete) {
                 withTimeoutOrNull(MANAGER_TIMEOUT_MS) { observeManager() }
                     ?: ManagerObservation(RootManager.UNKNOWN, 0L)
             } else ManagerObservation(RootManager.UNKNOWN, 0L)
@@ -143,12 +146,14 @@ object RootStatusRepository {
             markLocked()
             return
         }
-        if (engine == null || !engine.observationComplete) {
+        // SuperCall 认证通过是比 shell `id` 更强的证据；即使 id 命令超时/被截断，
+        // 也不该把已激活的 KernelPatch 内核显示成「状态待确认」。
+        if (engine == null || (!engine.observationComplete && !engine.kernelPatchActive)) {
             markUnconfirmed(RootProbeOutcome.INCOMPLETE,
                 "检测超时或授权尚未完成，请在原管理器确认授权后重试")
             return
         }
-        if (!engine.isWorking) {
+        if (!engine.isWorking && !engine.kernelPatchActive) {
             failedAttempts++
             cachedManager = null
             managerCheckedAt = 0L
@@ -170,7 +175,7 @@ object RootStatusRepository {
         val working = HuiRootStatus.Working(
             engine = engineKind,
             manager = manager,
-            detail = describe(engineKind, manager, engine.message)
+            detail = describe(engineKind, manager, engine)
         )
         _status.value = working
         AppSettings.hasRoot = true
@@ -208,6 +213,9 @@ object RootStatusRepository {
             RootManager.HUIJUI, RootManager.HUIJUI_ULTRA, RootManager.UNKNOWN, RootManager.NONE
         )
         return when {
+            // SuperCall 认证通过 = 本管理器自己的内核引擎在线，优先级最高，
+            // 不再被旧的「HUI helper 未响应」逻辑误判成残留。
+            engine.kernelPatchActive -> HuiEngine.KERNEL_PATCH
             engine.huiRootVerified ->
                 if (foreign) HuiEngine.HUI_ALONGSIDE else HuiEngine.HUI_NATIVE
             engine.huiSocketUp || manager == RootManager.HUIJUI || manager == RootManager.HUIJUI_ULTRA ->
@@ -216,17 +224,27 @@ object RootStatusRepository {
         }
     }
 
-    private fun describe(kind: HuiEngine, manager: RootManager, engineMessage: String): String =
-        when (kind) {
-            HuiEngine.HUI_NATIVE -> "HUI 模式 · 原生 Root 授权已确认"
-            HuiEngine.HUI_ALONGSIDE -> "HUI 模式 · 同时检测到 ${manager.displayName}"
-            HuiEngine.HUI_STALE -> "HUI 原生 Root 未确认 · $engineMessage"
-            HuiEngine.BORROWED -> if (manager == RootManager.UNKNOWN || manager == RootManager.NONE) {
-                "兼容模式 · Root 已确认，提供者未知"
-            } else {
-                "兼容模式 · ${manager.displayName}"
-            }
+    private fun describe(
+        kind: HuiEngine,
+        manager: RootManager,
+        engine: RootEngineVerifier.EngineStatus
+    ): String = when (kind) {
+        HuiEngine.KERNEL_PATCH -> buildString {
+            append("KernelPatch 内核在线 · 补丁 0.13.9 · SuperCall 认证通过")
+            // sc_kp_ver 返回内核补丁版本码（FolkPatch 首页「版本: xxxxx」同款）
+            val v = engine.kernelPatchVersion
+            if (v > 0) append(" · 版本码 $v")
+            append(" · KPM 就绪")
         }
+        HuiEngine.HUI_NATIVE -> "HUI 模式 · 原生 Root 授权已确认"
+        HuiEngine.HUI_ALONGSIDE -> "HUI 模式 · 同时检测到 ${manager.displayName}"
+        HuiEngine.HUI_STALE -> "HUI 原生 Root 未确认 · ${engine.message}"
+        HuiEngine.BORROWED -> if (manager == RootManager.UNKNOWN || manager == RootManager.NONE) {
+            "兼容模式 · Root 已确认，提供者未知"
+        } else {
+            "兼容模式 · ${manager.displayName}"
+        }
+    }
 
     /** Invalidate synchronously; an older probe cannot republish its former environment. */
     fun invalidate() = coordinator.invalidate {
