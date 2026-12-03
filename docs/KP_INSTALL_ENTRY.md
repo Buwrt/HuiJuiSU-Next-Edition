@@ -156,6 +156,48 @@ boot_patch.sh[54]: ./kptools: Permission denied
 脚本正确解析到绝对路径、完成解包→KALLSYMS→注入→重打包并产出 `new-boot.img`；
 filesDir 副本保持不可执行也不再被调用。
 
+## 排错：`导出失败：.../files/kp/new-boot.img: open failed: EACCES`
+
+真机日志（修补全流程都成功，只在最后一步挂掉）：
+```
+[+] patch done: kernel
+[+] Repack completed: new-boot.img
+- 完成：SuperKey 已写入内核，KPM 能力已就绪
+导出失败：/data/user/0/.../files/kp/new-boot.img: open failed: EACCES (Permission denied)
+```
+
+### 性质
+
+**修补本身完全成功**（内核已注入 kpimg、SuperKey 已写入、new-boot.img 已重打包），
+错的只有「把产物复制给用户」这一步。此时首页 `ROOT STATUS` 显示
+**「引擎未响应」**也是正确的：su 命令可用（来自原管理器），但 KernelPatch
+内核还没刷进去，SuperCall 引擎当然不会响应。这不是 UI 不显示，也不是刷机失败。
+
+### 根因
+
+旧导出链路把 `filesDir/kp/new-boot.img` 直接 `copyTo` 到
+`getExternalFilesDir(Downloads)`。只要那份产物不带读位（部分 ROM 下
+`kptools repack` 产出的文件模式如此），app 进程 `FileInputStream` 打开
+**源**就 EACCES，与目标目录权限无关，所以提示「检查存储权限」是误导。
+
+### 修复（本轮）
+
+| 层 | 改动 |
+| --- | --- |
+| `boot_patch.sh` | 生成校验后 `chmod 644 new-boot.img`，从源头放开读位 |
+| `KernelPatchBootPatcher` | 产物复制到 `cacheDir` 副本，导出统一从副本读（上一轮已加） |
+| 安装页导出 | Android 10+ 走 `MediaStore.Downloads` → `Download/HuiJuiSU/`，旧版退回应用专属下载目录；不再依赖 `getExternalFilesDir` 直写 |
+| 日志 | 打印产物绝对路径与大小；失败时给 `adb pull <路径>` 兜底，不再笼统提示存储权限 |
+| 首页状态 | `HUI_STALE`（引擎未响应）副标题补「KernelPatch 内核未激活，请导出镜像并 fastboot 刷入」 |
+
+### 用户侧
+
+必须重新下载 v1.0.0 最新资产（同名已覆盖）。装好后点「选择要修补的镜像」，
+日志应出现 `产物路径：/data/user/0/.../cache/HuiJuiSU-patched-boot.img`
+→ `已导出：Download/HuiJuiSU/HuiJuiSU-patched-boot-*.img`。
+把该文件用 `fastboot flash boot` 刷回重启，首页才会从「引擎未响应」
+变成「工作中 (HUI)」。**刷前保留原厂 boot 备份**。
+
 ### 首次安装仍建议的路径
 
 「修补并安装」需要当前 shell 已有 Root。首次从无 Root 换到内核级 Root，

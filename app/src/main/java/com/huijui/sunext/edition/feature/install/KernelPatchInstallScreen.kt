@@ -1,8 +1,11 @@
 package com.huijui.sunext.edition.feature.install
 
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -177,15 +180,17 @@ fun KernelPatchInstallScreen(
                                 emit(result.message)
                                 if (result.log.isNotBlank()) emit("── 脚本输出 ──\n" + result.log.takeLast(1500))
                                 result.patched?.let { patched ->
-                                    val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                                        ?: context.filesDir
-                                    val out = File(dir, "HuiJuiSU-patched-${target.label}-${System.currentTimeMillis()}.img")
-                                    runCatching {
-                                        out.parentFile?.mkdirs()
-                                        patched.copyTo(out, overwrite = true)
-                                    }
-                                        .onSuccess { emit("已导出：${out.absolutePath}") }
-                                        .onFailure { emit("导出失败：${it.message}。修补镜像本身已生成，请检查存储权限后重试") }
+                                    emit("产物路径：${patched.absolutePath}（${patched.length() / 1024} KB）")
+                                    runCatching { publishPatchedImage(context, patched, target.label) }
+                                        .onSuccess {
+                                            emit("已导出：$it")
+                                            emit("请到下载目录取镜像，用 fastboot flash ${target.label} 刷入；刷前保留原厂镜像备份")
+                                        }
+                                        .onFailure {
+                                            emit("导出失败：${it.message}")
+                                            emit("修补本身已成功，镜像仍在应用内部：${patched.absolutePath}")
+                                            emit("可临时用 adb pull ${patched.absolutePath} 取出；若仍失败请重新下载最新版 APK 后重试")
+                                        }
                                 }
                             }
                         }
@@ -451,6 +456,55 @@ private fun InstallGroup(
                 }
             }
         }
+    }
+}
+
+/**
+ * 把修补产物发布到用户能直接取走的位置。
+ *
+ * 旧实现把 filesDir/kp/new-boot.img 直接 copyTo 到 getExternalFilesDir，
+ * 一旦那份产物不带读位（或属主不是本 app），打开源就 EACCES，
+ * 表现为「修补全部成功、最后一行导出失败」。现在：
+ *   · 源统一用 KernelPatchBootPatcher 放到 cacheDir 的副本；
+ *   · Android 10+ 走 MediaStore.Downloads（分区存储下免权限、路径稳定）；
+ *   · 旧版本退回应用专属下载目录；
+ *   · 任何失败都把产物绝对路径打进日志，可 adb pull 兜底。
+ */
+private fun publishPatchedImage(context: Context, patched: File, label: String): String {
+    val name = "HuiJuiSU-patched-$label-${System.currentTimeMillis()}.img"
+    if (Build.VERSION.SDK_INT >= 29) return publishToDownloads(context, patched, name)
+    val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+    val dir = if (base != null) File(base, "HuiJuiSU") else context.filesDir
+    if (!dir.isDirectory && !dir.mkdirs()) error("无法创建导出目录：${dir.absolutePath}")
+    val out = File(dir, name)
+    patched.inputStream().use { i -> out.outputStream().use { o -> i.copyTo(o, 1024 * 1024) } }
+    return out.absolutePath
+}
+
+@androidx.annotation.RequiresApi(29)
+private fun publishToDownloads(context: Context, patched: File, name: String): String {
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+        put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/HuiJuiSU")
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+    }
+    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: error("无法在 Download/HuiJuiSU 创建输出项")
+    var published = false
+    try {
+        val stream = resolver.openOutputStream(uri) ?: error("无法打开下载输出流")
+        stream.use { o -> patched.inputStream().use { i -> i.copyTo(o, 1024 * 1024) } }
+        check(resolver.update(
+            uri,
+            ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+            null, null
+        ) == 1) { "无法完成下载输出项" }
+        published = true
+        return "Download/HuiJuiSU/$name"
+    } finally {
+        if (!published) runCatching { resolver.delete(uri, null, null) }
     }
 }
 

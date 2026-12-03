@@ -110,6 +110,10 @@ if ! grep -q 'CONFIG_KALLSYMS_ALL=y' "$INFO_FILE"; then
 fi
 
 [ -f new-boot.img ] && [ -s new-boot.img ] || abort "new-boot.img 未生成，拒绝后续操作"
+# app 进程随后要读这份产物导出到下载目录。部分 ROM 下 kptools repack
+# 产出的文件模式不带读位，普通应用 FileInputStream 会报 EACCES，
+# 这里显式放开，避免"修补成功但导出失败"。
+chmod 644 new-boot.img 2>/dev/null || true
 
 # ---------- 刷写或导出 ----------
 if [ "$FLASH_TO_DEVICE" = "true" ]; then

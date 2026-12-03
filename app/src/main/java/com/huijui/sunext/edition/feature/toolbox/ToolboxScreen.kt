@@ -610,5 +610,7 @@ private fun subtitled(status: HuiRootStatus): String = when (status) {
     HuiRootStatus.Unknown -> "正在探测底层引擎"
     HuiRootStatus.NotRooted -> "点此修补 boot / init_boot，刷回后即可取得内核级 Root"
     is HuiRootStatus.Locked -> "作弊哨兵已触发 · ${EnvironmentPurge.remainingLockText()}"
-    is HuiRootStatus.Working -> status.detail
+    is HuiRootStatus.Working -> if (status.engine == HuiEngine.HUI_STALE) {
+        "${status.detail} · KernelPatch 内核未激活，请在「修补 / 安装」导出镜像并用 fastboot 刷入"
+    } else status.detail
 }
