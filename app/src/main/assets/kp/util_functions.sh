@@ -11,6 +11,25 @@
 BOOTMODE=true
 OUTFD=1
 
+# ---------- kptools 可执行文件定位 ----------
+# Android 10+ 对 targetSdk>=29 的应用有 W^X 限制：从 assets 释放到
+# /data/user/0/<pkg>/files 的 ELF 即使 chmod +x，普通 app 域 execve 仍会被
+# SELinux 拒绝，报 "Permission denied"。root shell 域不受此限，这正是
+# 「修补并安装」能解包、而「选择要修补的镜像」在解包第一步就 EACCES 的原因。
+#
+# 解决：构建时把同一份 kptools 作为 jniLibs/arm64-v8a/libkptools.so 打包，
+# 系统解压到 nativeLibraryDir（不可写但允许执行）。Kotlin 侧把该绝对路径
+# 写入 kptools.path，这里读取；KPTOOLS 环境变量可显式覆盖；最后兜底 ./kptools。
+if [ -z "${KPTOOLS:-}" ] && [ -f kptools.path ]; then
+  _kp_candidate=$(cat kptools.path 2>/dev/null)
+  # 只要文件存在就采用，不要因为 -x 判断失败就悄悄退回 ./kptools：
+  # 退回 filesDir 副本必然 EACCES，反而把真正的错误藏起来。
+  [ -n "$_kp_candidate" ] && [ -f "$_kp_candidate" ] && KPTOOLS="$_kp_candidate"
+  unset _kp_candidate
+fi
+[ -n "${KPTOOLS:-}" ] || KPTOOLS=./kptools
+export KPTOOLS
+
 ui_print() { echo "$1"; }
 abort() { >&2 echo "- $1"; exit 1; }
 

@@ -10,7 +10,7 @@ BOOTIMAGE="$1"
 FLASH_TO_DEVICE="${2:-false}"
 
 [ -e "$BOOTIMAGE" ] || abort "目标镜像不存在：$BOOTIMAGE"
-[ -x ./kptools ] || abort "kptools 未释放或不可执行"
+[ -x "$KPTOOLS" ] || abort "kptools 未释放或不可执行"
 
 # 有原厂备份时优先整镜像恢复，最安全
 if [ -s ori.img ]; then
@@ -19,17 +19,17 @@ if [ -s ori.img ]; then
 else
   if [ ! -f kernel ]; then
     echo "- 解包启动镜像"
-    ./kptools unpack "$BOOTIMAGE" || abort "解包失败"
+    "$KPTOOLS" unpack "$BOOTIMAGE" || abort "解包失败"
   fi
-  if ./kptools -i kernel -l 2>/dev/null | grep -q 'patched=false'; then
+  if "$KPTOOLS" -i kernel -l 2>/dev/null | grep -q 'patched=false'; then
     echo "- 内核未打补丁，无需撤销"
     exit 0
   fi
   mv kernel kernel.ori
   echo "- 撤销内核补丁"
-  ./kptools -u --image kernel.ori --out kernel || abort "撤销补丁失败"
+  "$KPTOOLS" -u --image kernel.ori --out kernel || abort "撤销补丁失败"
   echo "- 重新打包"
-  ./kptools repack "$BOOTIMAGE" || abort "重打包失败"
+  "$KPTOOLS" repack "$BOOTIMAGE" || abort "重打包失败"
 fi
 
 [ -s new-boot.img ] || abort "恢复镜像未生成"

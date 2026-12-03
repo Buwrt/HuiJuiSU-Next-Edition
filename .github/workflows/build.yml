@@ -56,7 +56,17 @@ jobs:
           mv "$dir/kptools-android" "$dir/kptools"
           chmod 755 "$dir/kptools"
           test -s "$dir/kpimg" && test -s "$dir/kptools"
+          # Android 10+ 禁止普通 app 域 execve filesDir 下的 ELF（W^X），
+          # 从 assets 释放出来的 kptools 会报 Permission denied。
+          # 把同一份 ELF 作为 jniLibs 打包，系统解压到 nativeLibraryDir 后才可执行；
+          # build.gradle.kts 的 jniLibs.useLegacyPackaging=true 保证它会被解压。
+          libdir=app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$libdir"
+          cp "$dir/kptools" "$libdir/libkptools.so"
+          chmod 755 "$libdir/libkptools.so"
+          test -s "$libdir/libkptools.so"
           echo "kpimg=$(stat -c '%s' "$dir/kpimg") 字节, kptools=$(stat -c '%s' "$dir/kptools") 字节"
+          echo "已生成 $libdir/libkptools.so（$(stat -c '%s' "$libdir/libkptools.so") 字节）"
 
       - name: 解码自签密钥
         env:
@@ -131,6 +141,14 @@ jobs:
           test -n "$rel" && test -s "$rel" || { echo "未找到 release APK" >&2; exit 1; }
           cp "$dbg" dist/HuiJuiSU-Next-Edition-debug.apk
           cp "$rel" dist/HuiJuiSU-Next-Edition-release.apk
+          # 必须含 libkptools.so：否则「选择要修补的镜像」在 Android 10+ 上
+          # 会因 W^X 报 Permission denied，而「修补并安装」走 root shell 却正常。
+          for apk in "$dbg" "$rel"; do
+            unzip -l "$apk" | grep -q 'lib/arm64-v8a/libkptools.so' || {
+              echo "APK 缺少 lib/arm64-v8a/libkptools.so：$apk" >&2; exit 1;
+            }
+          done
+          echo "✓ 两个 APK 均含 lib/arm64-v8a/libkptools.so"
           "$apksigner" verify --verbose --print-certs dist/HuiJuiSU-Next-Edition-release.apk \
             > dist/APK-SIGNATURE.txt
           "$apksigner" verify --verbose --print-certs dist/HuiJuiSU-Next-Edition-debug.apk \

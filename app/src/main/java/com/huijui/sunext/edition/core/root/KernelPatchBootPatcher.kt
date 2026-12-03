@@ -15,7 +15,8 @@ import java.io.File
  *  4. 重启后 KernelPatch 在线，SuperKey 生效，即可加载 KPM。
  *
  * 注意：修补过程本身不需要 Root；直接刷回分区（flash）需要已获得 Root。
- * 内核二进制 kpimg / kptools 不入库，由 kernel/tools/fetch_kernelpatch.py 拉取。
+ * 内核二进制 kpimg / kptools 不入库，由 CI 从 KernelPatch 官方 Release 拉取；
+ * kptools 同时打包为 jniLibs/arm64-v8a/libkptools.so，以绕开 Android 10+ 的 W^X 限制。
  */
 internal object KernelPatchBootPatcher {
 
@@ -42,7 +43,40 @@ internal object KernelPatchBootPatcher {
         "kallsyms.info"
     )
 
-    /** 把 assets/kp 下的工具与脚本释放到 filesDir/kp，并赋予可执行权限。 */
+    /**
+     * 选定 kptools 可执行文件，并把绝对路径写进 dir/kptools.path 供脚本读取。
+     *
+     * Android 10+ (targetSdk>=29) 有 W^X 限制：普通 app 域不能 execve 自己
+     * filesDir 里的 ELF，哪怕 chmod +x 也会被 SELinux 拒绝（Permission denied）。
+     * root shell 域不受限，所以「修补并安装」能解包、而不需要 Root 的
+     * 「选择要修补的镜像」在第一步就 EACCES。
+     *
+     * 从 jniLibs 解压到 nativeLibraryDir 的 lib*.so 是系统允许的例外；构建时
+     * 已把同一份 kptools 打包为 libkptools.so（useLegacyPackaging=true 保证解压）。
+     * 这里优先用它，写路径文件而不是靠环境变量，普通进程与 root shell 都能读到。
+     */
+    private fun resolveKptools(context: Context, dir: File, log: (String) -> Unit): File {
+        val nativeDir = runCatching { context.applicationInfo.nativeLibraryDir }
+            .getOrNull().orEmpty()
+        val nativeBin = if (nativeDir.isNotEmpty()) File(nativeDir, "libkptools.so") else null
+        val chosen = if (nativeBin != null && nativeBin.isFile && nativeBin.length() > 0L) {
+            // 少数 ROM 解压出来的 native lib 不带 x 位，尽量补一次（失败也不致命）。
+            nativeBin.setExecutable(true, true)
+            log("kptools 使用 nativeLibraryDir：${nativeBin.absolutePath}（可执行=${nativeBin.canExecute()}）")
+            nativeBin
+        } else {
+            val fallback = File(dir, "kptools")
+            fallback.setExecutable(true, true)
+            log("APK 缺少 lib/arm64-v8a/libkptools.so，回退 filesDir/kptools；" +
+                "此副本在 Android 10+ 普通权限下会被拒绝执行")
+            fallback
+        }
+        runCatching { File(dir, "kptools.path").writeText(chosen.absolutePath) }
+            .onFailure { log("kptools.path 写入失败：${it.message}") }
+        return chosen
+    }
+
+    /** 把 assets/kp 下的工具与脚本释放到 filesDir/kp，并定位可执行的 kptools。 */
     fun prepare(context: Context, log: (String) -> Unit = {}): File? {
         val dir = File(context.filesDir, "kp").apply { mkdirs() }
         // 「使用本地补丁文件(KPimg)」把用户选的文件存成 kpimg.custom；
@@ -65,14 +99,14 @@ internal object KernelPatchBootPatcher {
                 log("缺少内核资产 kp/$name，请先运行 kernel/tools/fetch_kernelpatch.py")
             }
         }
-        val kptools = File(dir, "kptools")
+        val kptools = resolveKptools(context, dir, log)
         val kpimg = File(dir, "kpimg")
         if (!kptools.isFile || !kpimg.isFile) {
             log("kpimg / kptools 未就绪，已停止修补（不会产出半成品镜像）")
             return null
         }
-        if (!kptools.setExecutable(true, true)) {
-            log("kptools 无法设置可执行权限")
+        if (!kptools.canExecute() && !kptools.setExecutable(true, true)) {
+            log("kptools 无法设置可执行权限：${kptools.absolutePath}")
             return null
         }
         for (name in listOf("boot_patch.sh", "boot_unpatch.sh", "boot_extract.sh")) {

@@ -106,6 +106,56 @@ boot_patch.sh[68]: /system/bin/printf: Argument list too long
 `Argument list too long` 且误判为"未开启"；新写法正确命中两个 config 行，
 端到端生成 `new-boot.img` 完成；符号表确实缺失时仍能正确拒绝。
 
+## 排错二：`./kptools: Permission denied` → 解包失败（退出码 1）
+
+真机日志：
+```
+——开始：选择要修补的镜像
+解包启动镜像
+boot_patch.sh[54]: ./kptools: Permission denied
+- 解包失败
+内核修补失败：退出码 1
+```
+
+### 根因：两条安装路径的 SELinux 域不同
+
+`kptools` 是 ELF 可执行文件，旧实现把它放进 `assets/kp/`、运行时释放到
+`/data/user/0/<pkg>/files/kp/kptools` 再 `setExecutable(true)`。
+
+- **「修补并安装」** 走 `RootExec.run` → **root shell 域**，可以 execve filesDir 里的
+  ELF，所以上一轮能看到「Kernel size / Decompressed」等解包输出。
+- **「选择要修补的镜像」** 走普通 `ProcessBuilder` → **普通 app 域**。
+  Android 10+（targetSdk ≥ 29）有 **W^X** 限制：应用不能执行自己可写数据目录下的
+  代码，SELinux 直接 `EACCES`，`chmod +x` 也无效。
+
+所以这不是镜像问题、不是 kptools 损坏、也不是 SuperKey 问题；恰恰是**我们上一轮
+建议用户走的「首次安装」路径**才暴露出来。
+
+### 上游怎么做的
+
+`bmax121/APatch` 的 `app/build.gradle.kts` 把 `kptools-android` 下载到
+`app/libs/arm64-v8a/libkptools.so`，配 `jniLibs.useLegacyPackaging = true`、
+`jniLibs.directories += "libs"`，脚本执行 `./lib/arm64-v8a/libkptools.so`。
+即：**kptools 必须来自 `nativeLibraryDir`**——系统解压、不可写但允许执行。
+本项目初版把它简化成 assets→filesDir，才踩了这个坑。
+
+### 修复
+
+| 位置 | 改动 |
+| --- | --- |
+| `.github/workflows/build.yml` | fetch 后把同一份 ELF 复制为 `app/src/main/jniLibs/arm64-v8a/libkptools.so`；归档时校验两个 APK 都含 `lib/arm64-v8a/libkptools.so` |
+| `KernelPatchBootPatcher.kt` | 新增 `resolveKptools()`：优先 `applicationInfo.nativeLibraryDir/libkptools.so`，把绝对路径写入 `dir/kptools.path`；filesDir 副本仅作兜底并给出明确告警 |
+| `util_functions.sh` | 统一解析 `KPTOOLS`（读 `kptools.path`；环境变量可覆盖；最后兜底 `./kptools`），不静默回退 |
+| `boot_patch.sh` / `boot_unpatch.sh` | 所有 `./kptools` 改为 `"$KPTOOLS"`；不可执行时给出指向 W^X 与新版 APK 的明确报错 |
+
+写成路径文件而不是靠环境变量，是因为普通 `ProcessBuilder` 与 root shell 两条
+路径都能读到，且不引入命令转义风险。`build.gradle.kts` 原本已有
+`jniLibs.useLegacyPackaging = true`，保证 native lib 会被解压而非从 APK 直接 mmap。
+
+本地验证：三个脚本 `sh -n` 通过；模拟 `kptools.path` 指向可执行副本时，
+脚本正确解析到绝对路径、完成解包→KALLSYMS→注入→重打包并产出 `new-boot.img`；
+filesDir 副本保持不可执行也不再被调用。
+
 ### 首次安装仍建议的路径
 
 「修补并安装」需要当前 shell 已有 Root。首次从无 Root 换到内核级 Root，

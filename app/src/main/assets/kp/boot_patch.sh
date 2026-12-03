@@ -45,13 +45,13 @@ case "$SUPERKEY" in
 esac
 
 [ -e "$BOOTIMAGE" ] || abort "目标镜像不存在：$BOOTIMAGE"
-[ -x ./kptools ] || abort "kptools 未释放或不可执行"
+[ -x "$KPTOOLS" ] || abort "kptools 不可执行：$KPTOOLS。请确认已安装含 lib/arm64-v8a/libkptools.so 的新版 APK；Android 10+ 不允许执行 /data/user/0/.../files 下的 ELF（W^X）"
 [ -f ./kpimg ] || abort "kpimg 内核补丁镜像缺失（请先运行 fetch_kernelpatch.py）"
 
 # ---------- 解包 ----------
 if [ ! -f kernel ]; then
   echo "- 解包启动镜像"
-  ./kptools unpack "$BOOTIMAGE" "$@" || abort "解包失败"
+  "$KPTOOLS" unpack "$BOOTIMAGE" "$@" || abort "解包失败"
 fi
 
 # ---------- 内核存在性 / 分区口径校验 ----------
@@ -68,7 +68,7 @@ fi
 # "Argument list too long"；grep 拿到空输入后又误报"未开启 KALLSYMS"。
 # 这里落盘再 grep，全程走文件，不经过 argv，同时保留 rc 与输出便于诊断。
 INFO_FILE=kallsyms.info
-if ! ./kptools -i kernel -f > "$INFO_FILE" 2>&1; then
+if ! "$KPTOOLS" -i kernel -f > "$INFO_FILE" 2>&1; then
   echo "- 内核信息读取失败，末尾输出："
   tail -n 5 "$INFO_FILE" >&2
   abort "kptools 无法解析 kernel，已停止修补"
@@ -81,7 +81,7 @@ grep -q 'CONFIG_KALLSYMS=y' "$INFO_FILE" || {
   abort "未在内核信息中检出 CONFIG_KALLSYMS=y，无法定位符号，已停止修补"
 }
 
-if ./kptools -i kernel -l 2>/dev/null | grep -q 'patched=false'; then
+if "$KPTOOLS" -i kernel -l 2>/dev/null | grep -q 'patched=false'; then
   echo "- 备份原厂镜像为 ori.img"
   cp "$BOOTIMAGE" ori.img 2>/dev/null || true
 fi
@@ -90,11 +90,11 @@ mv kernel kernel.ori
 
 # ---------- 注入 kpimg（显式写入用户 SuperKey） ----------
 echo "- 注入 KernelPatch 核心镜像（kpimg）"
-./kptools -p -i kernel.ori -S "$SUPERKEY" -k kpimg -o kernel "$@" || \
+"$KPTOOLS" -p -i kernel.ori -S "$SUPERKEY" -k kpimg -o kernel "$@" || \
   abort "内核注入失败，已保留 kernel.ori，请勿刷入"
 
 echo "- 重新打包启动镜像"
-./kptools repack "$BOOTIMAGE" || abort "重打包失败"
+"$KPTOOLS" repack "$BOOTIMAGE" || abort "重打包失败"
 
 # 复用上面已落盘的内核信息，避免对 51MB 的 kernel.ori 再跑一次 -f。
 if ! grep -q 'CONFIG_KALLSYMS_ALL=y' "$INFO_FILE"; then
