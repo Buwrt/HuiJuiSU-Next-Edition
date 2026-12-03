@@ -160,7 +160,7 @@ fun KernelPatchInstallScreen(
                         } else {
                             if (mode == KpMode.LOCAL_KPIMG) {
                                 val custom = File(File(context.filesDir, "kp").apply { mkdirs() }, "kpimg.custom")
-                                val ok = kpimgUri?.let { copyUri(context, it, custom) } ?: false
+                                val ok = kpimgUri?.let { copyUri(context, it, custom) != null } ?: false
                                 emit(if (ok) "已载入本地 KPimg（${custom.length()} 字节）" else "本地 KPimg 读取失败，改用内置版本")
                             }
                             val stock = copyUri(context, uri, File(context.cacheDir, "kp_stock.img"))
@@ -447,14 +447,15 @@ private fun InstallGroup(
     }
 }
 
-private fun copyUri(context: Context, uri: Uri, dest: File): Boolean {
+/** 把 SAF Uri 复制成本地文件；成功返回该 File，失败返回 null。 */
+private fun copyUri(context: Context, uri: Uri, dest: File): File? {
     return try {
         dest.parentFile?.mkdirs()
-        val input = context.contentResolver.openInputStream(uri) ?: return false
+        val input = context.contentResolver.openInputStream(uri) ?: return null
         input.use { src -> dest.outputStream().use { dst -> src.copyTo(dst) } }
-        dest.isFile && dest.length() > 0L
+        dest.takeIf { it.isFile && it.length() > 0L }
     } catch (_: Exception) {
-        false
+        null
     }
 }
 
