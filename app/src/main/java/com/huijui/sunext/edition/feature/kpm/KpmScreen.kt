@@ -139,9 +139,9 @@ fun KpmScreen(onBack: () -> Unit, onOpenKpInstall: () -> Unit) {
                             "仅能加载与当前内核版本匹配的 .kpm，加载失败不会损伤已刷入的 boot。",
                         color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
                     )
-                    if (!ready) {
+                    if (!mode.isActive) {
                         OutlinedButton(onClick = onOpenKpInstall, modifier = Modifier.fillMaxWidth()) {
-                            ZakoText("去「修补 / 安装」对齐 SuperKey", color = accent, fontSize = 13.sp)
+                            ZakoText("去「修补 / 安装」修补并刷入 boot", color = accent, fontSize = 13.sp)
                         }
                     }
                 }
