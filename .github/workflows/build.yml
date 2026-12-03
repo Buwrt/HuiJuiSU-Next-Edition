@@ -68,6 +68,57 @@ jobs:
           echo "kpimg=$(stat -c '%s' "$dir/kpimg") 字节, kptools=$(stat -c '%s' "$dir/kptools") 字节"
           echo "已生成 $libdir/libkptools.so（$(stat -c '%s' "$libdir/libkptools.so") 字节）"
 
+      - name: 提取 APatch 官方 APD（系统补丁二进制）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # 「系统补丁」= APatch / FolkPatch 首页那块 Android Patch / APD：
+          # 把 APK 里的 libapd.so 释放到 /data/adb/apd，提供 /system/bin/su
+          # 兼容入口与 APM 系统模块。它与 kpimg（内核补丁）是两层。
+          # apd 由 APatch 用 Rust/NDK 编译，官方仓库不提交二进制，只能从
+          # Release APK 里取；与 kpimg 一样遵循「上游二进制不入库、CI 拉取」。
+          libdir=app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$libdir"
+          work=$(mktemp -d)
+          status=unavailable
+          apk=""
+          # 依次尝试官方近几个 Release：单个 tag 改版/删资产不会让功能整体失效
+          for tag in 11289 11282 11224 11219; do
+            rm -f "$work"/*.apk
+            if gh release download "$tag" --repo bmax121/APatch \
+                --pattern '*.apk' --dir "$work" --clobber 2>/dev/null; then
+              found=$(find "$work" -name '*.apk' -type f -print -quit)
+              if [ -n "$found" ] && unzip -p "$found" lib/arm64-v8a/libapd.so \
+                  > "$libdir/libapd.so" 2>/dev/null && [ -s "$libdir/libapd.so" ]; then
+                apk="$found"
+                echo "✓ 从 APatch Release $tag 提取 libapd.so"
+                status=available
+                break
+              fi
+            fi
+          done
+          if [ -s "$libdir/libapd.so" ]; then
+            chmod 755 "$libdir/libapd.so"
+            for so in libmagiskpolicy libresetprop libbusybox; do
+              if unzip -p "$apk" "lib/arm64-v8a/$so.so" > "$libdir/$so.so" 2>/dev/null \
+                  && [ -s "$libdir/$so.so" ]; then
+                chmod 755 "$libdir/$so.so"
+                echo "✓ 提取 $so.so（$(stat -c '%s' "$libdir/$so.so") 字节）"
+              else
+                rm -f "$libdir/$so.so"
+                echo "· 上游 APK 未提供 $so.so（可选工具，缺失不影响 APD 主体）"
+              fi
+            done
+            echo "libapd.so 共 $(stat -c '%s' "$libdir/libapd.so") 字节"
+          else
+            rm -f "$libdir/libapd.so"
+            echo "· 所有候选 Release 均未取到 libapd.so；系统补丁标记为不可用，双包构建不中断"
+          fi
+          rm -rf "$work"
+          echo "APD_STATUS=$status"
+          echo "来源：bmax121/APatch 官方 Release；二进制不入库、不修改"
+
       - name: 解码自签密钥
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

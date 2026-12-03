@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -111,6 +112,16 @@ fun ToolboxScreen(
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    // 系统补丁（APD）状态：读取 /data/adb/apd 与 APK 内置 libapd.so 的摘要比对。
+    // 不缓存成"我以为装好了"，每次进首页从内核/磁盘回读。
+    var systemPatchStatus by remember {
+        mutableStateOf(SystemPatchManager.Status(SystemPatchManager.State.NOT_INSTALLED))
+    }
+    LaunchedEffect(Unit) {
+        systemPatchStatus = withContext(Dispatchers.IO) { SystemPatchManager.status(context) }
+    }
 
     val status by RootStatusRepository.status.collectAsState()
     val isRefreshing by RootStatusRepository.isRefreshing.collectAsState()
@@ -243,6 +254,12 @@ fun ToolboxScreen(
             item { QuickActionCard(Icons.Default.Backup, "外观备份", "主题参数、语言与配置恢复", Color(0xFF4FC3F7), onNavigateToAppearanceBackup, horizontal = columnCount == 1) }
             item { QuickActionCard(Icons.Default.BugReport, "本地诊断", "预览、保存与分享报告", Color(0xFFFFB74D), onNavigateToDiagnostics, horizontal = columnCount == 1) }
             item { QuickActionCard(Icons.Default.Speed, "性能与监控", "CPU 状态与监控通知", Color(0xFFFF80AB), onNavigateToPerformance, horizontal = columnCount == 1) }
+            item(span = { GridItemSpan(maxLineSpan) }, key = "system-patch") {
+                SystemPatchCard(
+                    status = systemPatchStatus,
+                    onStatusChanged = { systemPatchStatus = it }
+                )
+            }
             item(span = { GridItemSpan(maxLineSpan) }, key = "advanced-install") {
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column {
@@ -258,7 +275,7 @@ fun ToolboxScreen(
             }
 
             item(span = { GridItemSpan(maxLineSpan) }) {
-                DeviceInfoCard(deviceInfo)
+                DeviceInfoCard(deviceInfo, systemPatchStatus)
             }
         }
     }
@@ -498,7 +515,7 @@ private fun QuickActionCard(
 // ─────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun DeviceInfoCard(deviceInfo: DeviceInfo) {
+private fun DeviceInfoCard(deviceInfo: DeviceInfo, patchStatus: SystemPatchManager.Status) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val arrow by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -532,6 +549,17 @@ private fun DeviceInfoCard(deviceInfo: DeviceInfo) {
                 exit = shrinkVertically(animationSpec = tween(HuiMotion.duration(200))) + fadeOut(tween(HuiMotion.duration(140)))
             ) {
                 Column(modifier = Modifier.padding(top = 10.dp)) {
+                    DeviceInfoRow("管理器版本", patchStatus.managerVersion.ifBlank { "未知" })
+                    DeviceInfoRow(
+                        "内核补丁版本",
+                        if (patchStatus.kernelPatchVersion != 0L)
+                            "0.13.9 · 版本码 ${patchStatus.kernelPatchVersion}"
+                        else "未认证"
+                    )
+                    DeviceInfoRow(
+                        "su 可执行文件",
+                        patchStatus.suPath.ifBlank { "/system/bin/su（默认）" }
+                    )
                     DeviceInfoRow("设备型号", "${deviceInfo.brand} ${deviceInfo.model}")
                     DeviceInfoRow("系统版本", "Android ${deviceInfo.androidVer}")
                     // osMajorVersion / isHyperOs 这两个字段之前只写不读，设备信息里正好展示出来
