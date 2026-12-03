@@ -12,7 +12,13 @@ sealed interface RootPolicyState {
     val detail: String get() = when (this) {
         Loading -> "正在核验底层授权，旧名单暂不显示。"
         is Confirmed -> if (manager in setOf(RootManager.HUIJUI, RootManager.HUIJUI_ULTRA)) {
-            "已从 KernelPatch 内核（SuperCall）回读授权名单；与 APatch / FolkPatch 共用同一份内核名单，修改后会再次回读校验。"
+            if (KernelPatchBackend.isManagedKernel()) {
+                "已从本应用专属 KernelPatch 内核（SuperCall）回读授权名单；此镜像密钥已隔离，" +
+                    "APatch / FolkPatch 无法认证，修改后会再次回读校验。"
+            } else {
+                "已从 KernelPatch 内核（SuperCall）回读授权名单；当前为外部管理器修补的内核，" +
+                    "名单与 APatch / FolkPatch 同域。若要隔离，请用本应用重新修补并刷入 boot。"
+            }
         } else {
             "已从 ${manager.displayName} 回读授权列表；修改后会再次校验。"
         }

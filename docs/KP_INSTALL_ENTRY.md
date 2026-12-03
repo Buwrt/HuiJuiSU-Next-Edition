@@ -379,3 +379,87 @@ Kotlin 编译由两库 GitHub Actions 实际构建验证。
 4. 拨动任一开关 → Toast 无报错、列表回读保持；打开 APatch / FolkPatch
    看到的授权数应与本应用一致
 
+## 授权与 KPM：补齐内核级管理器的最后两块
+
+用户反馈三件事：超级用户页「给不了权限」、不希望 APatch / FolkPatch / HuiJuiSU
+共用一个修补后的 boot、以及「找不到刷写 KPM 的位置」。
+
+### 1. 为什么「给不了权限」
+
+超级用户页的开关状态来自 `RootPolicyState`，只有从后端**回读成功**
+（`Confirmed`）才可拨动。以前的实现把可用性绑在
+`RootManagerDetector.detect()` 的结果上，且 `HuijuiDeviceBridge` 里明确写着
+「一份修补 boot 只烧一个 SuperKey，三个管理器共用同一份内核名单」。
+于是：SuperCall 未认证（SuperKey 没对齐 / 内核没刷入）→ `Unsupported` →
+全部「未核验」、开关灰掉，页面还会显示过时的「HUI LKM 未实现授权接口」文案。
+
+**已改**：
+
+| 文件 | 改动 |
+| --- | --- |
+| `HuijuiDeviceBridge.kt` | 授权读写与回读分支改为只看 `KernelPatchBackend.isReady()`，与设备里装了哪个管理器 App 解耦；删掉「共用」承诺 |
+| `RootPolicyState.kt` | `detail` 按内核归属区分：专属内核 / 外部内核，不再写「与 APatch / FolkPatch 共用」 |
+| `RootMigrationPlan.kt` | 「独立授权接口尚未实现」改为「SuperCall 授权接口已接入，写入并回读校验」 |
+| `HuijuiDeviceBridge.unsupportedReason` | 不可用时给出可操作指引，并说明隔离与接管的区别 |
+
+即：SuperCall 认证通过后，超级用户页会真正读写内核 `su allow list`
+（`sc_su_grant_uid` / `sc_su_revoke_uid` / `sc_su_allow_uids`），
+每次修改都回读校验，不再只是本地名单。
+
+### 2. 「三个管理器不能共用一个修补后的 boot」
+
+**先说物理事实**：一台设备同一时刻只有一个 boot 分区，只能刷一份镜像；
+KernelPatch 内核里也只有一份 `kpimg`、一个 SuperKey、一份全局 su allow list。
+所以「三个 App 各刷一份 boot」物理上做不到。能做到的是**密钥域隔离**——
+这也是本次采用的方案。
+
+#### 实现：`KernelPatchIdentity`（新建）
+
+```
+用户主密钥  ──SHA256(域名|主密钥)──▶  hj1.<24 hex>   （28 字符，专属派生密钥）
+                                        │
+                                        └── 写入 boot 内核的 -S 参数
+```
+
+- 修补 / 刷入时，`KernelPatchInstallScreen` 把**派生值**传给
+  `boot_patch.sh -S`，不再是用户主密钥本身。
+- APatch / FolkPatch 不知道这个派生值，即使用默认 `"su"` 或用户原始主密钥
+  也过不了 SuperCall HELLO，因此**认证不了这份镜像、读不到它的 su allow list**。
+- 本地 `SuperKeyVault` 仍只存用户主密钥；认证时
+  `KernelPatchBackend.resolveKey()` 依次尝试 `derive(user)` → `user`：
+  - 自己修补的镜像：派生值命中 → `isManagedKernel() = true`
+  - 外部 APatch / FolkPatch 修补的内核（或早期版本产物）：派生失败、主密钥命中 →
+    `isManagedKernel() = false`，首页 / 授权页 / KPM 页都会**明确标注「外部内核」**，
+    不伪装成专属内核
+- 派生值长度 28，落在 `SUPERCALL_KEY_MAX_LEN(0x40)` 与
+  `SuperKeyVault.validate` 的 8..63 范围内，字符集仅 `[A-Za-z0-9_.-]`。
+
+**零重刷**：已经刷入的旧版/外部镜像不受影响（主密钥回退仍可认证）；
+只有**新修补**的镜像才带隔离。要彻底隔离，用本应用重新修补并刷入一次即可。
+`sc_skey_set` 轮换在这种派生域下会破坏一致性，已改为引导走重新修补流程。
+
+### 3. 刷写 KPM 的位置
+
+后端 `KernelPatchBackend` 早就有 `loadKpm / unloadKpm / controlKpm / kpmList /
+kpmInfo / kpmCount`，但**没有任何 UI 入口**。本轮补上：
+
+| 入口 | 落点 |
+| --- | --- |
+| 首页快捷卡「KPM 管理」 | `AppRoutes.KPM` |
+| 「修补 / 安装」页底部「打开 KPM 管理」按钮 | 同上 |
+| 新页 `feature/kpm/KpmScreen.kt` | 深色玻璃 UI：`HuiFrostedScaffold + GlassCard + ZakoText` |
+
+新页能力：选择本机 `.kpm` → 复制到应用私有目录 → `sc_kpm_load`（可填参数）；
+刷新/查看已加载模块与 `kpmInfo`；卸载 `sc_kpm_unload`；对选中模块执行
+`sc_kpm_control`。未认证 SuperCall 时按钮禁用并给一键跳转「修补 / 安装」。
+
+KPM 是**内核补丁模块**，与「模块」tab 里的 Magisk/KSU 系统模块不是一回事，
+所以单独建页、不放进模块 tab。
+
+### 验收
+
+- 重新下载 v1.0.0 最新包 → 填主密钥 → 修补 → fastboot 刷入 → 重启
+- 首页显示「工作中 (KernelPatch)」且副标题含「本应用专属内核 · 密钥已隔离」
+- 超级用户页开关可拨，授权后回读一致
+- 首页「KPM 管理」可加载 / 卸载 / control `.kpm`
+- 此时用 APatch / FolkPatch 打开同一台设备，SuperCall 认证不通过（密钥不同）

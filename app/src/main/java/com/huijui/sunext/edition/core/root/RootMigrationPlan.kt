@@ -16,7 +16,11 @@ data class RootMigrationPlan(
     val policyDetail: String get() = when {
         !rootCommandsReady -> "先确认当前应用的 Root 权限，再检查授权接口。"
         policyAdapterAvailable -> "已接入 Magisk 策略接口；每次修改仍需执行成功并回读校验。"
-        nativeCommandChannel -> "HUI 命令通道已确认，但独立的应用授权接口尚未实现。"
+        nativeCommandChannel ->
+            "KernelPatch SuperCall 授权接口已接入：可读写内核 su allow list，每次修改都会回读校验。" +
+                if (KernelPatchBackend.isReady() && !KernelPatchBackend.isManagedKernel())
+                    " 当前为外部内核（与 APatch / FolkPatch 同域），请注意隔离。"
+                else ""
         else -> "应用授权仍由原管理器处理；本应用不会把本地名单当成授权成功。"
     }
 

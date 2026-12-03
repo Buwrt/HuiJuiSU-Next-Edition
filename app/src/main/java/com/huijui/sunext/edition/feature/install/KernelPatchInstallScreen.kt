@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.huijui.sunext.edition.core.root.HuiRootStatus
 import com.huijui.sunext.edition.core.root.HuijuiShell
 import com.huijui.sunext.edition.core.root.KernelPatchBootPatcher
+import com.huijui.sunext.edition.core.root.KernelPatchIdentity
 import com.huijui.sunext.edition.core.root.RootStatusRepository
 import com.huijui.sunext.edition.core.root.SuperKeyVault
 import com.huijui.sunext.edition.core.ui.component.GlassCard
@@ -73,7 +74,8 @@ private data class ModeItem(
 @Composable
 fun KernelPatchInstallScreen(
     onBack: () -> Unit,
-    onOpenFlash: () -> Unit
+    onOpenFlash: () -> Unit,
+    onOpenKpm: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -158,11 +160,18 @@ fun KernelPatchInstallScreen(
             return
         }
         if (keyError == null) SuperKeyVault.put(context, key)
+        // 写入内核的是「主密钥 → 本应用专属派生值」，不是主密钥本身。
+        // APatch / FolkPatch 无从得知该派生值，因此这份修补 boot 不会被它们
+        // 认证、也不会与它们共用内核里的 su allow list。
+        val kernelKey = if (keyError == null) KernelPatchIdentity.derive(key) else key
 
         scope.launch {
             isRunning = true
             emit("── 开始：${kpItems.firstOrNull { it.mode == mode }?.title
                 ?: restoreItems.firstOrNull { it.mode == mode }?.title ?: "处理"} ──")
+            if (mode != KpMode.RESTORE) {
+                emit("密钥域：本应用专属派生密钥（hj1.*），APatch / FolkPatch 无法认证这份修补镜像")
+            }
             withContext(Dispatchers.IO) {
                 when (mode) {
                     KpMode.SELECT_BOOT, KpMode.LOCAL_KPIMG -> {
@@ -185,7 +194,7 @@ fun KernelPatchInstallScreen(
                                 } else {
                                     KernelPatchBootPatcher.BootTarget.BOOT
                                 }
-                                val result = KernelPatchBootPatcher.patch(context, key, stock, target)
+                                val result = KernelPatchBootPatcher.patch(context, kernelKey, stock, target)
                                 emit(result.message)
                                 if (result.log.isNotBlank()) emit("── 脚本输出 ──\n" + result.log.takeLast(1500))
                                 result.patched?.let { patched ->
@@ -236,7 +245,7 @@ fun KernelPatchInstallScreen(
                                     }
                                 }
                                 if (canFlash) {
-                                    val result = KernelPatchBootPatcher.flash(context, key, path, target)
+                                    val result = KernelPatchBootPatcher.flash(context, kernelKey, path, target)
                                     emit(result.message)
                                     if (result.log.isNotBlank()) emit("── 脚本输出 ──\n" + result.log.takeLast(1500))
                                 }
@@ -346,9 +355,10 @@ fun KernelPatchInstallScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(HuiSpace.s)) {
                         ZakoText("SuperKey（首次修补必填）", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         ZakoText(
-                            "8–63 位，字母 / 数字 / _ . -，禁止 su 等默认口令。会加密保存在本机，并写入修补后的内核。" +
-                                "一份修补 boot 只烧一个 SuperKey：APatch / FolkPatch / 本应用填同一个 key 即可共用这份内核，" +
-                                "授权名单也是同一份，无需各刷一次。key 不匹配会导致 SuperCall 认证失败、首页不显示「工作中」。",
+                            "8–63 位，字母 / 数字 / _ . -，禁止 su 等默认口令。主密钥加密保存在本机；" +
+                                "修补时自动派生为本应用专属内核密钥（hj1.*），APatch / FolkPatch 无从得知，" +
+                                "因此无法认证这份镜像、也不会共用同一份授权名单。" +
+                                "若当前内核由 APatch / FolkPatch 修补，填入它们用的实际 key 会显式标注为「外部内核」。",
                             color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
                         )
                         OutlinedTextField(
@@ -359,6 +369,20 @@ fun KernelPatchInstallScreen(
                             placeholder = { ZakoText("请输入自定义超级密钥", color = Color.White.huiTertiary, fontSize = 13.sp) },
                             isError = superKey.isNotEmpty() && SuperKeyVault.validate(superKey.trim()) != null
                         )
+                    }
+                }
+
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ZakoText("KPM 内核模块", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        ZakoText(
+                            "刷入修补镜像并重启、SuperCall 认证通过后，在这里加载 .kpm、查看已加载模块、卸载或执行 control。" +
+                                "KPM 与「模块」tab 里的系统模块不是一回事。",
+                            color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
+                        )
+                        OutlinedButton(onClick = onOpenKpm, modifier = Modifier.fillMaxWidth()) {
+                            ZakoText("打开 KPM 管理", color = accent, fontSize = 13.sp)
+                        }
                     }
                 }
 

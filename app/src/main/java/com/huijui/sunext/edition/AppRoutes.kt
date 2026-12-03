@@ -16,6 +16,8 @@ object AppRoutes {
     const val FLASH = "toolbox_flash"
     /** 首页 Root 状态卡点击进入：KernelPatch 修补 / 安装模式选择。 */
     const val KP_INSTALL = "kp_install"
+    /** KPM（内核补丁模块）加载 / 卸载 / 控制。 */
+    const val KPM = "kpm"
     const val CONSOLE = "toolbox_console"
     const val BACKUP = "toolbox_backup"
     const val CPU = "toolbox_cpu"

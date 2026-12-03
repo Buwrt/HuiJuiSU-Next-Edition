@@ -19,14 +19,26 @@ internal object KernelPatchBackend {
 
     data class KpmControlResult(val rc: Long, val outMsg: String)
 
-    fun currentKey(): String? = SuperKeyVault.get()
+    /**
+     * 解析当前内核实际接受的 SuperKey。
+     *
+     * 顺序很重要：先试本应用专属派生值（自己修补的镜像），失败才回退用户主密钥
+     * （外部 APatch / FolkPatch 修补的内核，或早期版本产物）。派生值由
+     * [KernelPatchIdentity] 生成，其他管理器无从得知，因此本应用修补的 boot
+     * 不会被它们认证、也不会与它们共用同一份内核授权名单。
+     */
+    fun resolveKey(): String? {
+        if (!KernelPatchNatives.available) return null
+        val user = SuperKeyVault.get() ?: return null
+        val candidates = listOf(KernelPatchIdentity.derive(user), user)
+        return candidates.firstOrNull { KernelPatchNatives.ready(it) }
+    }
+
+    /** 当前生效的密钥是否属于本应用专属内核。null = 未认证。 */
+    fun isManagedKernel(): Boolean = KernelPatchIdentity.isDerived(resolveKey())
 
     /** 内核通道是否在线：库已加载 + 密钥有效 + SuperCall HELLO 回显正确。 */
-    fun isReady(): Boolean {
-        if (!KernelPatchNatives.available) return false
-        val key = currentKey() ?: return false
-        return KernelPatchNatives.ready(key)
-    }
+    fun isReady(): Boolean = resolveKey() != null
 
     /**
      * 把当前应用线程切换为 root 身份。
@@ -34,33 +46,33 @@ internal object KernelPatchBackend {
      */
     fun escalateInProcess(): Boolean {
         if (!KernelPatchNatives.available) return false
-        val key = currentKey() ?: return false
+        val key = resolveKey() ?: return false
         if (!KernelPatchNatives.ready(key)) return false
         return KernelPatchNatives.su(key, 0, SCONTEXT) == 0L
     }
 
     fun kernelPatchVersion(): Long {
-        val key = currentKey() ?: return 0
+        val key = resolveKey() ?: return 0
         return KernelPatchNatives.version(key)
     }
 
     fun suUids(): IntArray {
-        val key = currentKey() ?: return intArrayOf()
+        val key = resolveKey() ?: return intArrayOf()
         return KernelPatchNatives.suUids(key)
     }
 
     fun grant(uid: Int, toUid: Int = 0, scontext: String = SCONTEXT): Long {
-        val key = currentKey() ?: return EINVAL
+        val key = resolveKey() ?: return EINVAL
         return KernelPatchNatives.grantSu(key, uid, toUid, scontext)
     }
 
     fun revoke(uid: Int): Long {
-        val key = currentKey() ?: return EINVAL
+        val key = resolveKey() ?: return EINVAL
         return KernelPatchNatives.revokeSu(key, uid)
     }
 
     fun safemode(): Long {
-        val key = currentKey() ?: return EINVAL
+        val key = resolveKey() ?: return EINVAL
         return KernelPatchNatives.safemode(key)
     }
 
@@ -68,53 +80,52 @@ internal object KernelPatchBackend {
 
     /** 加载 .kpm 文件到内核空间；path 必须是设备上可访问的实际路径。 */
     fun loadKpm(path: String, args: String = ""): Long {
-        val key = currentKey() ?: return EINVAL
+        val key = resolveKey() ?: return EINVAL
         if (path.isEmpty() || !path.startsWith("/")) return EINVAL
         return KernelPatchNatives.loadKpm(key, path, args)
     }
 
     fun unloadKpm(name: String): Long {
-        val key = currentKey() ?: return EINVAL
+        val key = resolveKey() ?: return EINVAL
         if (name.isBlank()) return EINVAL
         return KernelPatchNatives.unloadKpm(key, name)
     }
 
     fun controlKpm(name: String, args: String): KpmControlResult {
-        val key = currentKey() ?: return KpmControlResult(EINVAL, "SuperKey 未配置")
+        val key = resolveKey() ?: return KpmControlResult(EINVAL, "SuperKey 未配置")
         if (name.isBlank() || args.isBlank()) return KpmControlResult(EINVAL, "参数为空")
         val (rc, msg) = KernelPatchNatives.controlKpm(key, name, args)
         return KpmControlResult(rc, msg)
     }
 
     fun kpmCount(): Long {
-        val key = currentKey() ?: return EINVAL
+        val key = resolveKey() ?: return EINVAL
         return KernelPatchNatives.kpmNums(key)
     }
 
     fun kpmList(): List<String> {
-        val key = currentKey() ?: return emptyList()
+        val key = resolveKey() ?: return emptyList()
         return KernelPatchNatives.kpmList(key)
             .lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
     }
 
     fun kpmInfo(name: String): String {
-        val key = currentKey() ?: return ""
+        val key = resolveKey() ?: return ""
         if (name.isBlank()) return ""
         return KernelPatchNatives.kpmInfo(key, name)
     }
 
-    /** 轮换内核 SuperKey：成功后同步更新本地安全存储。 */
+    /**
+     * 内核里的密钥是主密钥的派生值，不能直接用 sc_skey_set 轮换成本地新主密钥
+     * （那样内核与本地会不匹配，SuperCall 立即失效）。统一引导走重新修补流程。
+     */
     fun rotateSuperKey(next: String): String? {
-        val current = currentKey() ?: return "当前 SuperKey 未配置"
         SuperKeyVault.validate(next)?.let { return it }
-        val rc = KernelPatchNatives.setSuperKey(current, next)
-        if (rc != 0L) return "内核拒绝轮换 SuperKey（rc=$rc）"
-        if (!SuperKeyVault.put(key = next)) return "内核已更新，但本地保存失败，请重新修补 boot 镜像"
-        return null
+        return "内核密钥由主密钥派生；请在「修补 / 安装」用新 SuperKey 重新修补并刷入 boot 镜像"
     }
 
     fun controlFeature(name: String, state: Int): Long {
-        val key = currentKey() ?: return EINVAL
+        val key = resolveKey() ?: return EINVAL
         if (name.isBlank()) return EINVAL
         return KernelPatchNatives.controlFeature(key, name, state)
     }

@@ -15,22 +15,23 @@ object HuijuiDeviceBridge {
         RootManager.MAGISK, RootManager.MAGISK_WEAVEMASK, RootManager.MAGISK_KITSUNE,
         RootManager.MAGISK_ALPHA, RootManager.MAGISK_DELTA
     )
-    private val KERNEL_PATCH_MANAGERS = setOf(RootManager.HUIJUI, RootManager.HUIJUI_ULTRA)
+
 
     /**
-     * 内核授权后端是否可用。
+     * 内核授权后端是否可用（SuperCall 认证通过即视为可用，与设备里装了哪个
+     * 管理器 App 无关 —— 授权域由「内核里的密钥」决定，不是由包名决定）。
      *
-     * 一份被 KernelPatch 修补过的 boot 里只有一份 kpimg 和一个 SuperKey。
-     * 只要本应用用同一个 SuperKey 通过 SuperCall 认证，就能直接读写内核里
-     * 那份全局 su allow list —— APatch、FolkPatch 与本应用看到的是同一份名单，
-     * 不需要、也不能为三个管理器各刷一份 boot。
+     * 一份被 KernelPatch 修补过的 boot 里只有一份 kpimg、一个 SuperKey、
+     * 一份全局 su allow list。本应用修补时写入的是
+     * [KernelPatchIdentity] 派生的专属密钥，APatch / FolkPatch 无法认证，
+     * 因此读不到这份名单；若当前内核由外部管理器修补且用户显式填了它的 key，
+     * [KernelPatchBackend.isManagedKernel] 会标出来，界面不会伪装成专属内核。
      */
     private fun kernelPatchPolicyAvailable(): Boolean = KernelPatchBackend.isReady()
 
     /** Adapter availability only; each operation still requires backend confirmation. */
     fun supportsPolicyManagement(manager: RootManager): Boolean =
-        manager in MAGISK_MANAGERS ||
-            (kernelPatchPolicyAvailable() && manager in KERNEL_PATCH_MANAGERS)
+        kernelPatchPolicyAvailable() || manager in MAGISK_MANAGERS
 
     fun getAppUid(context: Context, packageName: String): Int = try {
         if (!PACKAGE_NAME.matches(packageName)) -1
@@ -54,11 +55,11 @@ object HuijuiDeviceBridge {
             }
             val manager = RootManagerDetector.detect(forceRefresh = true)
 
-            // ---------- KernelPatch / APatch 共用的内核授权通道 ----------
+            // ---------- KernelPatch 内核授权通道 ----------
             // sc_su_grant_uid / sc_su_revoke_uid 直接改内核里的 su allow list。
-            // 同一份修补 boot 上 APatch、FolkPatch 与本应用读写的是同一份名单，
-            // 所以这里拨开关，另两个管理器打开也会看到相同结果。
-            if (kernelPatchPolicyAvailable() && manager in KERNEL_PATCH_MANAGERS) {
+            // 本应用修补的镜像烧的是专属派生密钥，其他管理器认证不过、读写不到；
+            // 外部内核则会在 UI 明确标注「外部内核 · 同域」，不会悄悄当成专属内核。
+            if (kernelPatchPolicyAvailable()) {
                 val rc = if (grant) KernelPatchBackend.grant(uid) else KernelPatchBackend.revoke(uid)
                 if (rc != 0L) {
                     return@withContext fail(
@@ -99,10 +100,10 @@ object HuijuiDeviceBridge {
         try {
             val manager = RootManagerDetector.detect(forceRefresh = true)
 
-            // 内核名单是全局的：读到的就是 APatch / FolkPatch 看到的那一份。
             // manager 必须取本次 detect 的结果，才能与 VerifiedPolicyStore 的
             // lease.manager 对齐，否则快照会被判成「授权后端已变化」而丢弃。
-            if (kernelPatchPolicyAvailable() && manager in KERNEL_PATCH_MANAGERS) {
+            // 内核归属（专属 / 外部）由 RootPolicyState.detail 单独标注。
+            if (kernelPatchPolicyAvailable()) {
                 val packages = KernelPatchBackend.suUids().asSequence()
                     .flatMap { uid -> context.packageManager.getPackagesForUid(uid).orEmpty().asSequence() }
                     .filter { it != context.packageName }
@@ -132,11 +133,12 @@ object HuijuiDeviceBridge {
 
     private fun unsupportedReason(manager: RootManager): String = when (manager) {
         RootManager.HUIJUI, RootManager.HUIJUI_ULTRA ->
-            "KernelPatch 内核未激活或 SuperKey 不匹配。请在「修补 / 安装」填入刷入 boot 时用的同一 SuperKey，" +
-                "回首页刷新后即可管理授权；这份名单与 APatch / FolkPatch 共用"
+            "SuperCall 未认证：请在「修补 / 安装」填入修补时用的主密钥，回首页刷新后即可管理授权。" +
+                "本应用修补的镜像使用专属派生密钥，APatch / FolkPatch 无法接管"
         RootManager.APATCH, RootManager.FOLKPATCH ->
-            "已检测到 ${manager.displayName} 修补的内核，但当前 SuperKey 认证未通过。" +
-                "填入刷入时用的同一个 SuperKey，本应用即可直接读写同一份内核授权名单，无需重刷 boot"
+            "检测到 ${manager.displayName} 修补的内核，但 SuperCall 未认证。" +
+                "若要让三个管理器彻底隔离，请用本应用「选择要修补的镜像」重新修补并刷入 boot；" +
+                "显式填入对方实际 SuperKey 则为接管模式（同一份名单）"
         RootManager.NONE, RootManager.UNKNOWN, RootManager.SHIZUKU ->
             "尚未确认可写入的 Root 授权后端；请先修补并刷入 KernelPatch 内核，或对齐 SuperKey"
         else -> "请在 ${manager.displayName} 中修改授权；本管理器未接入其授权接口"

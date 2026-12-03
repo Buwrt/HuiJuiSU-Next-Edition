@@ -86,6 +86,7 @@ import com.huijui.sunext.edition.core.ui.language.ZakoText
 import com.huijui.sunext.edition.core.ui.theme.HuijuiTheme
 import com.huijui.sunext.edition.core.utils.AppSettings
 import com.huijui.sunext.edition.feature.install.KernelPatchInstallScreen
+import com.huijui.sunext.edition.feature.kpm.KpmScreen
 import com.huijui.sunext.edition.feature.module.ModuleScreen
 import com.huijui.sunext.edition.feature.module.ModuleWebUIScreen
 import com.huijui.sunext.edition.feature.onboarding.OnboardingScreen
@@ -275,6 +276,7 @@ fun MainApp() {
                             onNavigateToHotInstall = { openRoute(entry, AppRoutes.HUI_MODE) },
                             onNavigateToRootCheck = { openRoute(entry, AppRoutes.MIGRATION_CHECK) },
                             onNavigateToKpInstall = { openRoute(entry, AppRoutes.KP_INSTALL) },
+                            onNavigateToKpm = { openRoute(entry, AppRoutes.KPM) },
                             onNavigateToSuperuser = { openRoute(entry, AppRoutes.SUPERUSER) },
                             onNavigateToAppearanceBackup = { openRoute(entry, AppRoutes.APPEARANCE_BACKUP) },
                             onNavigateToDiagnostics = { openRoute(entry, AppRoutes.DIAGNOSTICS) },
@@ -297,7 +299,14 @@ fun MainApp() {
                     composable(AppRoutes.KP_INSTALL) { entry ->
                         KernelPatchInstallScreen(
                             onBack = { goBack(entry) },
-                            onOpenFlash = { openRoute(entry, AppRoutes.FLASH) }
+                            onOpenFlash = { openRoute(entry, AppRoutes.FLASH) },
+                            onOpenKpm = { openRoute(entry, AppRoutes.KPM) }
+                        )
+                    }
+                    composable(AppRoutes.KPM) { entry ->
+                        KpmScreen(
+                            onBack = { goBack(entry) },
+                            onOpenKpInstall = { openRoute(entry, AppRoutes.KP_INSTALL) }
                         )
                     }
                     composable(AppRoutes.CONSOLE) { entry -> HuijuiConsoleScreen(onBack = { goBack(entry) }) }

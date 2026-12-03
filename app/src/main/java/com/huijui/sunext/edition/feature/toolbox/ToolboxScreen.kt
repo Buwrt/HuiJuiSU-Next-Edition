@@ -102,6 +102,7 @@ fun ToolboxScreen(
     onNavigateToHotInstall: () -> Unit,
     onNavigateToRootCheck: () -> Unit,
     onNavigateToKpInstall: () -> Unit,
+    onNavigateToKpm: () -> Unit,
     onNavigateToSuperuser: () -> Unit,
     onNavigateToAppearanceBackup: () -> Unit,
     onNavigateToDiagnostics: () -> Unit,
@@ -231,7 +232,8 @@ fun ToolboxScreen(
                     }
                 }
             }
-            item { QuickActionCard(Icons.Default.Build, "修补 / 安装", "boot / init_boot · KernelPatch · KPM", accent, onNavigateToKpInstall, horizontal = columnCount == 1) }
+            item { QuickActionCard(Icons.Default.Build, "修补 / 安装", "boot / init_boot · KernelPatch", accent, onNavigateToKpInstall, horizontal = columnCount == 1) }
+            item { QuickActionCard(Icons.Default.Extension, "KPM 管理", "加载 / 卸载内核补丁模块", Color(0xFF00E5FF), onNavigateToKpm, horizontal = columnCount == 1) }
             item { QuickActionCard(Icons.Default.VerifiedUser, "兼容诊断", "只读检查权限来源与兼容范围", Color(0xFF90A4AE), onNavigateToRootCheck, horizontal = columnCount == 1) }
             item { QuickActionCard(Icons.Default.Security, "应用授权", readiness.policyLabel, Color(0xFF81C784), onNavigateToSuperuser, horizontal = columnCount == 1) }
             item { QuickActionCard(Icons.Default.Extension, "模块管理", readiness.moduleLabel, Color(0xFF8B5CF6), onNavigateToModule, horizontal = columnCount == 1) }

@@ -234,7 +234,8 @@ object RootStatusRepository {
             // sc_kp_ver 返回内核补丁版本码（FolkPatch 首页「版本: xxxxx」同款）
             val v = engine.kernelPatchVersion
             if (v > 0) append(" · 版本码 $v")
-            append(" · KPM 就绪")
+            append(" · KPM 就绪 · ")
+            append(KernelPatchIdentity.describe(KernelPatchBackend.resolveKey()))
         }
         HuiEngine.HUI_NATIVE -> "HUI 模式 · 原生 Root 授权已确认"
         HuiEngine.HUI_ALONGSIDE -> "HUI 模式 · 同时检测到 ${manager.displayName}"
