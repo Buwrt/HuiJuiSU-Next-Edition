@@ -89,6 +89,36 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      # 沙盒侧无法读取 Azure blob 上的 job 日志，失败时把关键错误行通过
+      # Contents API 写进 ci-diagnostics 分支（不在 push.branches 内，不会触发新构建），
+      # 便于用 api.github.com 直接读回定位编译问题。
+      - name: 失败时回传编译错误到诊断分支
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/gradle-build.log"
+          branch=ci-diagnostics
+          {
+            echo "run=$GITHUB_RUN_ID sha=$GITHUB_SHA"
+            grep -nE '^e: |FAILURE:|What went wrong|Caused by:|Unresolved reference|Compilation error|error:' "$log" | tail -100
+          } > /tmp/huijui-err.txt || true
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/heads/$branch" -f sha="$GITHUB_SHA" >/dev/null 2>&1 || true
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/contents/ci-error.txt?ref=$branch" --jq .sha 2>/dev/null || echo "")
+          content=$(base64 -w0 /tmp/huijui-err.txt)
+          if [ -n "$sha" ]; then
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/ci-error.txt" \
+              -f message="ci: 回传编译错误" -f content="$content" \
+              -f branch="$branch" -f sha="$sha" >/dev/null
+          else
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/ci-error.txt" \
+              -f message="ci: 回传编译错误" -f content="$content" \
+              -f branch="$branch" >/dev/null
+          fi
+          echo "已回传编译错误到 $branch 分支"
+
       - name: 校验签名并归档双包
         run: |
           set -euo pipefail

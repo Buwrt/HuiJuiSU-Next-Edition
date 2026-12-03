@@ -14,10 +14,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -128,8 +128,12 @@ fun KernelPatchInstallScreen(
         ModeItem(KpMode.RESTORE, "选择一个启动来恢复到引导分区", "选取原厂镜像，转交分区刷入页完成写回")
     )
 
-    suspend fun emit(line: String) = withContext(Dispatchers.Main.immediate) {
-        logs = (logs + line).takeLast(60)
+    // 不定义局部 suspend fun：Compose 编译器对 @Composable 内的局部函数支持有限，
+    // 用 suspend lambda 同样能捕获 logs，且在所有 AGP / Compose 版本上都稳定。
+    val emit: suspend (String) -> Unit = { line ->
+        withContext(Dispatchers.Main.immediate) {
+            logs = (logs + line).takeLast(60)
+        }
     }
 
     fun runNext() {
@@ -145,8 +149,9 @@ fun KernelPatchInstallScreen(
 
         scope.launch {
             isRunning = true
-            emit("── 开始：${kpItems.plus(restoreItems).first { it.mode == mode }.title} ──")
-            withContext(Dispatchers.IO) {
+            emit("── 开始：${kpItems.firstOrNull { it.mode == mode }?.title
+                ?: restoreItems.firstOrNull { it.mode == mode }?.title ?: "处理"} ──")
+            ioScope@ withContext(Dispatchers.IO) {
                 when (mode) {
                     KpMode.SELECT_BOOT, KpMode.LOCAL_KPIMG -> {
                         val uri = bootUri
@@ -206,7 +211,7 @@ fun KernelPatchInstallScreen(
                                     if (other.isEmpty() || !path.contains(slotSuffix)) {
                                         emit("无法自动定位对侧槽位，请在「分区刷入」页手动选择 boot$other / init_boot$other")
                                         withContext(Dispatchers.Main.immediate) { onOpenFlash() }
-                                        return@withContext
+                                        return@ioScope
                                     }
                                     path = path.replace(slotSuffix, other)
                                     emit("目标槽位：$path")
@@ -274,7 +279,7 @@ fun KernelPatchInstallScreen(
                 InstallGroup(
                     title = "KernelPatch 修补/安装",
                     subtitle = "选择一种方式，点「下一步」执行",
-                    icon = Icons.Default.AutoFixHigh,
+                    icon = Icons.Default.Build,
                     expanded = kpExpanded,
                     onToggle = { kpExpanded = !kpExpanded },
                     items = kpItems,
@@ -301,7 +306,7 @@ fun KernelPatchInstallScreen(
                 InstallGroup(
                     title = "选择一个启动来恢复到引导分区",
                     subtitle = "写回原厂镜像 / 回滚修补",
-                    icon = Icons.Default.Restore,
+                    icon = Icons.Default.Refresh,
                     expanded = restoreExpanded,
                     onToggle = { restoreExpanded = !restoreExpanded },
                     items = restoreItems,
@@ -442,12 +447,16 @@ private fun InstallGroup(
     }
 }
 
-private fun copyUri(context: Context, uri: Uri, dest: File): Boolean = runCatching {
-    dest.parentFile?.mkdirs()
-    val input = context.contentResolver.openInputStream(uri) ?: return false
-    input.use { src -> dest.outputStream().use { dst -> src.copyTo(dst) } }
-    dest.isFile && dest.length() > 0L
-}.getOrDefault(false)
+private fun copyUri(context: Context, uri: Uri, dest: File): Boolean {
+    return try {
+        dest.parentFile?.mkdirs()
+        val input = context.contentResolver.openInputStream(uri) ?: return false
+        input.use { src -> dest.outputStream().use { dst -> src.copyTo(dst) } }
+        dest.isFile && dest.length() > 0L
+    } catch (_: Exception) {
+        false
+    }
+}
 
 private fun queryName(context: Context, uri: Uri): String? = runCatching {
     context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
