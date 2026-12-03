@@ -74,7 +74,7 @@ import com.huijui.sunext.edition.core.utils.AppSettings
  * 授权集合只取自本次回读成功的 RootPolicyState.Confirmed，旧显示缓存不作为依据。
  */
 @Composable
-fun SuperUserScreen() {
+fun SuperUserScreen(onOpenKpInstall: () -> Unit = {}) {
     val context = LocalContext.current
     val compactHeader = LocalConfiguration.current.screenHeightDp < 600 ||
         WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -208,8 +208,17 @@ fun SuperUserScreen() {
                     lineHeight = 13.sp
                 )
 
-                TextButton(enabled = !loading && modifyingPackage == null && policyState !is RootPolicyState.Loading, onClick = { reloadKey++ }) {
-                    ZakoText(if (modifyingPackage != null) "正在核验修改…" else "重新核验授权", color = accent, fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(enabled = !loading && modifyingPackage == null && policyState !is RootPolicyState.Loading, onClick = { reloadKey++ }) {
+                        ZakoText(if (modifyingPackage != null) "正在核验修改…" else "重新核验授权", color = accent, fontSize = 12.sp)
+                    }
+                    // 授权未核验 / 内核拒绝写入时，直接把用户送到能解决问题的地方，
+                    // 不用自己在首页找「修补 / 安装」入口。
+                    if (!policyKnown) {
+                        TextButton(onClick = onOpenKpInstall) {
+                            ZakoText("去修补 / 安装", color = Color(0xFF00E5FF), fontSize = 12.sp)
+                        }
+                    }
                 }
                 Spacer(Modifier.height(if (compactHeader) HuiSpace.xs else HuiSpace.s))
             }

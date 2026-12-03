@@ -40,6 +40,28 @@ internal object KernelPatchBackend {
     /** 内核通道是否在线：库已加载 + 密钥有效 + SuperCall HELLO 回显正确。 */
     fun isReady(): Boolean = resolveKey() != null
 
+    /** 少数内核使用不同的 allow scontext，写命令提权时做兼容回退。 */
+    private val WRITE_SCONTEXT_FALLBACKS = listOf("u:r:kp:s0", "u:r:kernel:s0")
+
+    /**
+     * 把**当前线程**原地切成 root（cred 切换），返回 sc_su 的 rc。
+     *
+     * 关键：内核对「写」类 SuperCall（SU_GRANT_UID / SU_REVOKE_UID / KPM_LOAD…）
+     * 要求调用线程自身已经具备 root 身份。HELLO 认证通过只证明 SuperKey 正确；
+     * 读命令（SU_NUMS / SU_LIST）普通 app 线程也能跑，但写命令会返回
+     * -EPERM(-1)。RootExec 在别的线程提过权不算数——cred 是 per-thread 的。
+     * APatch 官方在 grant/revoke 之前同样先切 root，这里补齐这一环。
+     */
+    private fun escalateForWrite(key: String): Long {
+        var rc = KernelPatchNatives.su(key, 0, SCONTEXT)
+        if (rc == 0L) return 0L
+        for (ctx in WRITE_SCONTEXT_FALLBACKS) {
+            rc = KernelPatchNatives.su(key, 0, ctx)
+            if (rc == 0L) return 0L
+        }
+        return rc
+    }
+
     /**
      * 把当前应用线程切换为 root 身份。
      * RootExec.ensureRoot() 通过这里判定，后续 fork 出的 sh 子进程继承该凭据。
@@ -47,8 +69,7 @@ internal object KernelPatchBackend {
     fun escalateInProcess(): Boolean {
         if (!KernelPatchNatives.available) return false
         val key = resolveKey() ?: return false
-        if (!KernelPatchNatives.ready(key)) return false
-        return KernelPatchNatives.su(key, 0, SCONTEXT) == 0L
+        return escalateForWrite(key) == 0L
     }
 
     fun kernelPatchVersion(): Long {
@@ -58,16 +79,36 @@ internal object KernelPatchBackend {
 
     fun suUids(): IntArray {
         val key = resolveKey() ?: return intArrayOf()
+        // 多数内核读命令不要求 root，但统一提权可避开少数实现的差异
+        escalateForWrite(key)
         return KernelPatchNatives.suUids(key)
+    }
+
+    /**
+     * 供错误提示使用：把通道的真实能力打出来。
+     * 以前失败时一律提示「确认 SuperKey 与刷入 boot 时用的完全一致」是误导——
+     * 能走到写命令就说明 HELLO 已认证通过，密钥是对的。
+     */
+    fun diagnostic(): String {
+        val key = resolveKey() ?: return "SuperCall 未认证（SuperKey 未配置或不匹配）"
+        val domain = if (KernelPatchIdentity.isDerived(key)) "本应用专属内核" else "外部修补内核"
+        val ver = KernelPatchNatives.version(key)
+        val su = escalateForWrite(key)
+        val uids = KernelPatchNatives.suUids(key)
+        return "$domain · 版本 $ver · 提权 rc=$su · 白名单 ${uids.size} 项"
     }
 
     fun grant(uid: Int, toUid: Int = 0, scontext: String = SCONTEXT): Long {
         val key = resolveKey() ?: return EINVAL
+        val su = escalateForWrite(key)
+        if (su != 0L) return su
         return KernelPatchNatives.grantSu(key, uid, toUid, scontext)
     }
 
     fun revoke(uid: Int): Long {
         val key = resolveKey() ?: return EINVAL
+        val su = escalateForWrite(key)
+        if (su != 0L) return su
         return KernelPatchNatives.revokeSu(key, uid)
     }
 
@@ -82,18 +123,24 @@ internal object KernelPatchBackend {
     fun loadKpm(path: String, args: String = ""): Long {
         val key = resolveKey() ?: return EINVAL
         if (path.isEmpty() || !path.startsWith("/")) return EINVAL
+        val su = escalateForWrite(key)
+        if (su != 0L) return su
         return KernelPatchNatives.loadKpm(key, path, args)
     }
 
     fun unloadKpm(name: String): Long {
         val key = resolveKey() ?: return EINVAL
         if (name.isBlank()) return EINVAL
+        val su = escalateForWrite(key)
+        if (su != 0L) return su
         return KernelPatchNatives.unloadKpm(key, name)
     }
 
     fun controlKpm(name: String, args: String): KpmControlResult {
         val key = resolveKey() ?: return KpmControlResult(EINVAL, "SuperKey 未配置")
         if (name.isBlank() || args.isBlank()) return KpmControlResult(EINVAL, "参数为空")
+        val su = escalateForWrite(key)
+        if (su != 0L) return KpmControlResult(su, "内核要求 root 线程，原地提权失败（rc=$su）")
         val (rc, msg) = KernelPatchNatives.controlKpm(key, name, args)
         return KpmControlResult(rc, msg)
     }

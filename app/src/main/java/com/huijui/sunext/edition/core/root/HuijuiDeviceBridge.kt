@@ -62,8 +62,22 @@ object HuijuiDeviceBridge {
             if (kernelPatchPolicyAvailable()) {
                 val rc = if (grant) KernelPatchBackend.grant(uid) else KernelPatchBackend.revoke(uid)
                 if (rc != 0L) {
+                    // 能走到这里说明 HELLO 已认证通过，SuperKey 是对的；
+                    // 旧文案「请确认 SuperKey 与刷入 boot 时用的完全一致」属于误导。
+                    val why = when (rc) {
+                        -1L -> "-EPERM：写白名单要求调用线程自身是 root，本应用已在写命令前补上原地提权。"
+                        -22L -> "-EINVAL：写命令参数或密钥校验被拒。"
+                        else -> ""
+                    }
+                    val domainHint = if (KernelPatchBackend.isManagedKernel()) {
+                        "请确认镜像已 fastboot 刷入并重启。"
+                    } else {
+                        "当前为外部修补内核（接管模式），建议用本应用重新修补并刷入 boot、重启后授权，" +
+                            "可同时获得专属隔离内核。"
+                    }
                     return@withContext fail(
-                        "KernelPatch 拒绝修改授权（rc=$rc）。请确认 SuperKey 与刷入 boot 时用的完全一致"
+                        "内核拒绝写入授权（rc=$rc / $why）$domainHint\n" +
+                            "通道：${KernelPatchBackend.diagnostic()}"
                     )
                 }
                 // 写入后必须回读内核名单确认，不能只信一次调用的返回码。
@@ -137,15 +151,16 @@ object HuijuiDeviceBridge {
                 "本应用修补的镜像使用专属派生密钥，APatch / FolkPatch 无法接管"
         RootManager.APATCH, RootManager.FOLKPATCH ->
             "检测到 ${manager.displayName} 修补的内核，但 SuperCall 未认证。" +
-                "若要让三个管理器彻底隔离，请用本应用「选择要修补的镜像」重新修补并刷入 boot；" +
-                "显式填入对方实际 SuperKey 则为接管模式（同一份名单）"
+                "若要让三个管理器彻底隔离且授权可写，请用本应用「选择要修补的镜像」重新修补并刷入 boot；" +
+                "显式填入对方实际 SuperKey 仅为接管模式（同一份名单），内核仍可能拒绝本应用写入白名单"
         RootManager.NONE, RootManager.UNKNOWN, RootManager.SHIZUKU ->
             "尚未确认可写入的 Root 授权后端；请先修补并刷入 KernelPatch 内核，或对齐 SuperKey"
         else -> "请在 ${manager.displayName} 中修改授权；本管理器未接入其授权接口"
     }
 
     private fun fail(message: String): Boolean {
-        lastError = message.take(240)
+        // detail 会把整段展示在超级用户页，截太短会丢掉通道诊断，反而误导排查
+        lastError = message.take(600)
         return false
     }
 }

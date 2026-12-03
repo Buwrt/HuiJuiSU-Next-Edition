@@ -346,7 +346,9 @@ fun MainApp() {
                             onNavigateToCore = { openRoute(entry, AppRoutes.HUI_CORE) }
                         )
                     }
-                    composable(AppRoutes.SUPERUSER) { entry -> SuperUserScreen() }
+                    composable(AppRoutes.SUPERUSER) { entry ->
+                        SuperUserScreen(onOpenKpInstall = { openRoute(entry, AppRoutes.KP_INSTALL) })
+                    }
                     composable(AppRoutes.MODULES) { entry ->
                         ModuleScreen(
                             onOpenBuiltinCore = { openRoute(entry, AppRoutes.HUI_CORE) },

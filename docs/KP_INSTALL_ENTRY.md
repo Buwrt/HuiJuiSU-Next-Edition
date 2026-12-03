@@ -463,3 +463,64 @@ KPM 是**内核补丁模块**，与「模块」tab 里的 Magisk/KSU 系统模�
 - 超级用户页开关可拨，授权后回读一致
 - 首页「KPM 管理」可加载 / 卸载 / control `.kpm`
 - 此时用 APatch / FolkPatch 打开同一台设备，SuperCall 认证不通过（密钥不同）
+
+## 排错：超级用户页「KernelPatch 拒绝修改授权（rc=-1）」
+
+### 先纠正一个误导
+
+旧失败文案是：
+```
+KernelPatch 拒绝修改授权（rc=-1）。请确认 SuperKey 与刷入 boot 时用的完全一致
+```
+**这句是错的，别再去改 SuperKey。** 能走到 `sc_su_grant_uid` 说明
+`KernelPatchBackend.isReady()` 为 true，也就是 `SUPERCALL_HELLO` 已经用当前
+密钥认证通过并返回 `0x11581158`。密钥是对的，版本码也匹配
+（`kp_version.h` = 0.13.9，与 FolkPatch 首页一致）。
+
+### rc=-1 到底是什么
+
+`-1` 就是内核的 **`-EPERM`**（Operation not permitted），不是密钥错、不是
+参数错（那会是 `-EINVAL = -22`）。
+
+KernelPatch 对 SuperCall 命令分两类：
+
+| 类别 | 命令 | 调用者要求 |
+| --- | --- | --- |
+| 探测 / 读 | `HELLO` `KP_VER` `SU_NUMS` `SU_LIST` | 只要 SuperKey hash 匹配 |
+| **写** | `SU_GRANT_UID` `SU_REVOKE_UID` `KPM_LOAD` `KPM_UNLOAD` `KPM_CONTROL` | **调用线程自身必须是 root（uid 0）** |
+
+`RootExec.ensureRoot()` 确实会调 `sc_su` 提权，但那发生在**另一个 IO 线程**；
+Linux 的 cred 是 **per-thread** 的，超级用户页拨开关所在的线程从来没被提权，
+于是内核回 `-EPERM`。这也解释了为什么「读白名单」能成功（列表能列出来）、
+「拨开关写白名单」却失败。APatch 官方 JNI 在 grant/revoke 之前同样先切 root，
+本项目初版漏了这一环。
+
+### 已修（本轮）
+
+| 文件 | 改动 |
+| --- | --- |
+| `KernelPatchBackend.kt` | 新增 `escalateForWrite(key)`：先用 `sc_su` 把**当前线程**切成 uid 0，scontext 依次试 `u:r:magisk:s0` / `u:r:kp:s0` / `u:r:kernel:s0`；`grant` / `revoke` / `loadKpm` / `unloadKpm` / `controlKpm` / `suUids` 全部先提权再发命令；`escalateInProcess()` 复用同一逻辑 |
+| `KernelPatchBackend.diagnostic()` | 输出「专属/外部内核 · 版本码 · 提权 rc · 白名单项数」，失败时随错误一起展示，便于定位 |
+| `HuijuiDeviceBridge.kt` | 删掉误导的「确认 SuperKey」文案；按 `rc` 解释 `-EPERM` / `-EINVAL`；区分专属内核与外部内核给出不同指引；`fail()` 截断从 240 放宽到 600，避免诊断被截掉 |
+| `SuperUserScreen.kt` | 授权未核验时增加「去修补 / 安装」直达按钮，不用回首页找入口 |
+| `MainActivity.kt` | 传入该跳转 |
+
+### 还有一个前提没变
+
+你这台设备的内核是 **FolkPatch 修补的**（首页「工作中 / 补丁 0.13.9」），
+HuiJuiSU 目前是**接管模式（外部内核）**：SuperCall 认证通过、能读名单，
+但内核是否允许外部 App 切 cred 写白名单，取决于那个内核的实现。
+补上原地提权后多数情况能写成功；**若仍报 -EPERM，正确做法不是改密钥，
+而是用本应用「选择要修补的镜像」重新修补并 fastboot 刷入、重启**——
+这既解决授权写入，也正好得到上一轮要的「专属派生密钥隔离内核」，
+APatch / FolkPatch 无法认证这份镜像。
+
+### 验收
+
+重新下载 v1.0.0 最新包 → 超级用户页拨任意开关：
+
+- 成功：显示「已授权 1」，重新核验后保持一致
+- 仍失败：错误里应出现 `通道：外部修补内核 · 版本 xxxxx · 提权 rc=-1 · 白名单 6 项`
+  之类的诊断，并且有「去修补 / 安装」按钮；按提示重新修补刷入即可
+
+刷机前务必保留原厂 boot 备份。
