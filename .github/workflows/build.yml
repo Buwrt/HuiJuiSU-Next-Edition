@@ -139,3 +139,31 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/*.apk dist/SHA256SUMS \
             dist/APK-SIGNATURE.txt dist/build-info.txt \
             --title "HuiJuiSU $GITHUB_REF_NAME" --generate-notes
+
+      # 构建日志与 APK 同时回写到 ci-output 分支。
+      # 该分支不在 on.push.branches 中，不会触发新一轮构建；
+      # 同时让产物可从 git 通道直接取回，不依赖 Actions artifact 下载。
+      - name: 回传 CI 产物（日志 / APK）到 ci-output 分支
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B ci-output
+          mkdir -p ci-output
+          if [ -s "$RUNNER_TEMP/gradle-build.log" ]; then
+            cp "$RUNNER_TEMP/gradle-build.log" \
+              "ci-output/gradle-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+          fi
+          if [ -d dist ]; then
+            cp -f dist/* ci-output/ 2>/dev/null || true
+          fi
+          printf 'run=%s\nsha=%s\nconclusion=%s\n' \
+            "$GITHUB_RUN_ID" "$GITHUB_SHA" "${{ job.status }}" > ci-output/run-info.txt
+          git add -f ci-output
+          git commit -m "CI output run ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" || {
+            echo "ci-output 无新内容，跳过推送"; exit 0;
+          }
+          git push --force origin ci-output
