@@ -151,7 +151,7 @@ fun KernelPatchInstallScreen(
             isRunning = true
             emit("── 开始：${kpItems.firstOrNull { it.mode == mode }?.title
                 ?: restoreItems.firstOrNull { it.mode == mode }?.title ?: "处理"} ──")
-            ioScope@ withContext(Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 when (mode) {
                     KpMode.SELECT_BOOT, KpMode.LOCAL_KPIMG -> {
                         val uri = bootUri
@@ -202,6 +202,7 @@ fun KernelPatchInstallScreen(
                                 } else {
                                     KernelPatchBootPatcher.BootTarget.BOOT
                                 }
+                                var canFlash = true
                                 if (mode == KpMode.INACTIVE_SLOT) {
                                     val other = when (slotSuffix) {
                                         "_a" -> "_b"
@@ -211,14 +212,17 @@ fun KernelPatchInstallScreen(
                                     if (other.isEmpty() || !path.contains(slotSuffix)) {
                                         emit("无法自动定位对侧槽位，请在「分区刷入」页手动选择 boot$other / init_boot$other")
                                         withContext(Dispatchers.Main.immediate) { onOpenFlash() }
-                                        return@ioScope
+                                        canFlash = false
+                                    } else {
+                                        path = path.replace(slotSuffix, other)
+                                        emit("目标槽位：$path")
                                     }
-                                    path = path.replace(slotSuffix, other)
-                                    emit("目标槽位：$path")
                                 }
-                                val result = KernelPatchBootPatcher.flash(context, key, path, target)
-                                emit(result.message)
-                                if (result.log.isNotBlank()) emit(result.log.takeLast(1000))
+                                if (canFlash) {
+                                    val result = KernelPatchBootPatcher.flash(context, key, path, target)
+                                    emit(result.message)
+                                    if (result.log.isNotBlank()) emit(result.log.takeLast(1000))
+                                }
                             }
                         }
                     }
