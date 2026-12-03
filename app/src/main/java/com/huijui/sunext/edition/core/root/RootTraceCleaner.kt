@@ -21,8 +21,9 @@ import java.io.File
  *  能改善的是「用户态能探测到的痕迹」。要做到内核级隐藏必须自编补丁
  *  或加载隐藏 KPM，并按设备内核版本逐台验收。
  *
- * 脚本主体放在 assets/hide/*.sh，用占位符注入开关与名单，避免把 shell
- * 的 shell 变量写法混进 Kotlin 字符串模板导致编译期插值错误。
+ * 脚本主体放在 assets/hide 目录下的清理/恢复脚本里，用占位符注入开关与名单，
+ * 避免把 shell 变量写法混进 Kotlin 字符串模板导致编译期插值错误。
+ * 注意：Kotlin 注释可嵌套，注释正文中不要写出「斜杠+星号」字面量。
  */
 object RootTraceCleaner {
 
