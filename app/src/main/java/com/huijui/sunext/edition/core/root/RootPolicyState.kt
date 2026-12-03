@@ -16,7 +16,7 @@ sealed interface RootPolicyState {
                 "Root 管理器模式 · 已从本应用专属内核（SuperCall）回读授权名单；" +
                     "密钥已隔离，APatch / FolkPatch 无法认证这份镜像，修改后会再次回读校验。"
             KernelPatchMode.COMPANION ->
-                "辅助器模式 · 已从外部 KernelPatch 内核（SuperCall）回读授权名单；" +
+                "外部内核 · 已从 KernelPatch 内核（SuperCall）回读授权名单；" +
                     "授权与 KPM 全部能力已开放，但名单与 APatch / FolkPatch 同域、能力受该内核限制。" +
                     "要成为独立管理器，请用本应用重新修补并刷入 boot。"
             // OFFLINE 时可能是 Magisk 等其它后端，沿用原描述

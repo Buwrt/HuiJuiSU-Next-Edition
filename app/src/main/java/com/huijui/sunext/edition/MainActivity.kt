@@ -1,6 +1,7 @@
 package com.huijui.sunext.edition
 
 import com.huijui.sunext.edition.feature.core.BuiltinCoreScreen
+import com.huijui.sunext.edition.feature.hide.HideScreen
 import com.huijui.sunext.edition.feature.settings.AboutScreen
 import com.huijui.sunext.edition.feature.settings.DiagnosticsScreen
 import com.huijui.sunext.edition.feature.settings.AppearanceBackupScreen
@@ -212,7 +213,7 @@ fun MainApp() {
     val showBottomBar = !hideBottomBar && !keyboardVisible
     val topContentInset = if (hideBottomBar) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val forceStrongGlass = hideBottomBar && currentRoute != AppRoutes.ONBOARDING
-    val ownsBackground = currentRoute in setOf(AppRoutes.HUI_CORE, AppRoutes.HIDING, AppRoutes.MODULE_WEBUI)
+    val ownsBackground = currentRoute in setOf(AppRoutes.HUI_CORE, AppRoutes.MODULE_WEBUI)
 
     val languageMode = remember(AppSettings.currentLanguage) {
         HuiStrings.modeOf(AppSettings.currentLanguage)
@@ -277,6 +278,7 @@ fun MainApp() {
                             onNavigateToRootCheck = { openRoute(entry, AppRoutes.MIGRATION_CHECK) },
                             onNavigateToKpInstall = { openRoute(entry, AppRoutes.KP_INSTALL) },
                             onNavigateToKpm = { openRoute(entry, AppRoutes.KPM) },
+                            onNavigateToHiding = { openRoute(entry, AppRoutes.HIDING) },
                             onNavigateToSuperuser = { openRoute(entry, AppRoutes.SUPERUSER) },
                             onNavigateToAppearanceBackup = { openRoute(entry, AppRoutes.APPEARANCE_BACKUP) },
                             onNavigateToDiagnostics = { openRoute(entry, AppRoutes.DIAGNOSTICS) },
@@ -324,7 +326,7 @@ fun MainApp() {
                         ArkScreen(onBack = { goBack(entry) },
                             onAppearanceBackup = { openRoute(entry, AppRoutes.APPEARANCE_BACKUP) })
                     }
-                    composable(AppRoutes.HIDING) { entry -> BuiltinCoreScreen(onBack = { goBack(entry) }) }
+                    composable(AppRoutes.HIDING) { entry -> HideScreen(onBack = { goBack(entry) }) }
 
                     composable(AppRoutes.TOOLS) { entry ->
                         ToolScreen(

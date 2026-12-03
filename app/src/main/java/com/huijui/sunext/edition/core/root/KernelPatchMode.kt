@@ -19,30 +19,43 @@ package com.huijui.sunext.edition.core.root
  * 与设备上装了哪个管理器 App 无关。
  */
 enum class KernelPatchMode(
+    /** 诊断文案用，保留「辅助器」等精确身份表述 */
     val label: String,
     val short: String,
-    val banner: String
+    val banner: String,
+    /** 首页 / 安装页 / 授权页对外展示用：统一按「安装 · 修补」引导，不强调辅助器字样 */
+    val publicLabel: String,
+    /** 功能页来源说明：中性表述，不出现「辅助器」 */
+    val publicBanner: String
 ) {
     MANAGER(
         label = "Root 管理器",
         short = "本管理器内核 · 专属密钥已隔离",
         banner = "Root 管理器模式 · 当前内核由本应用修补并刷入，专属密钥已隔离；" +
+            "Root 授权与 KPM 均由本应用自己的内核提供，APatch / FolkPatch 无法认证这份镜像。",
+        publicLabel = "Root 管理器",
+        publicBanner = "当前内核由本应用修补并刷入，专属密钥已隔离；" +
             "Root 授权与 KPM 均由本应用自己的内核提供，APatch / FolkPatch 无法认证这份镜像。"
     ),
 
     COMPANION(
         label = "辅助器",
-        short = "外部内核 · 辅助器模式",
+        short = "外部内核 · 待独立",
         banner = "辅助器模式 · 当前内核由 APatch / FolkPatch 等外部管理器修补。" +
             "应用授权与 KPM 全部能力已开放，但能力来自该内核、名单与其同域，可能受其实现限制；" +
-            "要成为独立的 Root 管理器，请用本应用重新修补并刷入 boot。"
+            "要成为独立的 Root 管理器，请用本应用重新修补并刷入 boot。",
+        publicLabel = "KernelPatch 内核",
+        publicBanner = "KernelPatch 内核在线 · 应用授权与 KPM 全部可用。" +
+            "要独立获取 Root，请在「安装」页完成修补并安装、重启后自动验收。"
     ),
 
     OFFLINE(
         label = "未认证",
         short = "SuperCall 未认证",
         banner = "SuperCall 未认证 · 请在「修补 / 安装」填入 SuperKey，" +
-            "修补并 fastboot 刷入本应用的 boot 后重启，即可成为 Root 管理器。"
+            "修补并 fastboot 刷入本应用的 boot 后重启，即可成为 Root 管理器。",
+        publicLabel = "未认证",
+        publicBanner = "SuperCall 未认证 · 请在「安装」页填 SuperKey 并完成修补安装，重启后即可取得内核级 Root。"
     );
 
     /** 内核通道是否在线（两个在线形态都开放全部能力）。 */

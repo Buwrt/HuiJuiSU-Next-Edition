@@ -120,7 +120,7 @@ fun KpmScreen(onBack: () -> Unit, onOpenKpInstall: () -> Unit) {
                     ZakoText("内核通道", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     val mode = KernelPatchBackend.currentMode()
                     ZakoText(
-                        if (mode.isActive) "${mode.label} · SuperCall 已认证 · KPM 加载 / 卸载 / control 全部可用"
+                        if (mode.isActive) "${mode.publicLabel} · SuperCall 已认证 · KPM 加载 / 卸载 / control 全部可用"
                         else "未认证 · SuperCall 离线，KPM 加载 / 卸载不可用",
                         color = when (mode) {
                             KernelPatchMode.MANAGER -> accent
@@ -129,9 +129,9 @@ fun KpmScreen(onBack: () -> Unit, onOpenKpInstall: () -> Unit) {
                         },
                         fontSize = 12.sp
                     )
-                    // 全程标注：辅助器模式下能力来自外部内核，不能让用户误以为是自己的内核
+                    // 来源说明：外部内核能力来自该内核，不能让用户误以为是自己的内核
                     ZakoText(
-                        mode.banner,
+                        mode.publicBanner,
                         color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
                     )
                     ZakoText(

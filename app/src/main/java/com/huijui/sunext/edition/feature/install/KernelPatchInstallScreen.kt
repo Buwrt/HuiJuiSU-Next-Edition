@@ -69,6 +69,13 @@ import java.io.File
  */
 private enum class KpMode { SELECT_BOOT, LOCAL_KPIMG, PATCH_AND_INSTALL, INACTIVE_SLOT, RESTORE }
 
+/**
+ * 安装页严格两阶段，视觉对齐 APatch / FolkPatch 的纯选项页：
+ *  · SELECT   —— 只有 4 个单选项 + 恢复折叠组 + 底部「下一步」，没有别的东西
+ *  · EXECUTE  —— 点下一步后才出现 SuperKey / 独立化 / 日志，避免首屏堆卡片
+ */
+private enum class InstallStage { SELECT, EXECUTE }
+
 private data class ModeItem(
     val mode: KpMode,
     val title: String,
@@ -99,7 +106,15 @@ fun KernelPatchInstallScreen(
     LaunchedEffect(superKey) {
         val k = superKey.trim()
         if (SuperKeyVault.validate(k) == null) {
-            withContext(Dispatchers.IO) { SuperKeyVault.put(context, k) }
+            withContext(Dispatchers.IO) {
+                // 只在 SuperCall 未认证时即时保存：帮用户补 key 让首页显示「工作中」。
+                // 已认证（辅助器/管理器）时不自动覆盖——用户可能只是想给新内核
+                // 换一个密钥，而当前外部内核仍靠旧密钥认证；覆盖会直接断掉
+                // 「借 Root 写 boot」的通道，表现为点独立化毫无反应。
+                if (KernelPatchBackend.currentMode() == KernelPatchMode.OFFLINE) {
+                    SuperKeyVault.put(context, k)
+                }
+            }
         }
     }
     var kpExpanded by remember { mutableStateOf(true) }
@@ -109,6 +124,7 @@ fun KernelPatchInstallScreen(
     var slotSuffix by remember { mutableStateOf("") }
     val independentState by IndependentInstaller.state.collectAsState()
     var rebootArmed by remember { mutableStateOf(false) }
+    var stage by remember { mutableStateOf(InstallStage.SELECT) }
 
     LaunchedEffect(Unit) {
         slotSuffix = withContext(Dispatchers.IO) {
@@ -279,14 +295,26 @@ fun KernelPatchInstallScreen(
         val key = superKey.trim()
         val err = SuperKeyVault.validate(key)
         if (err != null) {
-            logs = (logs + "SuperKey 未就绪：$err").takeLast(60)
+            val why = "SuperKey 未就绪：$err"
+            logs = (logs + why).takeLast(60)
+            IndependentInstaller.reportFailure(why)
             return
         }
         SuperKeyVault.put(context, key)
+        IndependentInstaller.clearFailure()
         scope.launch {
             isRunning = true
-            withContext(Dispatchers.IO) { IndependentInstaller.install(context, key, emit) }
-            isRunning = false
+            try {
+                withContext(Dispatchers.IO) { IndependentInstaller.install(context, key, emit) }
+            } catch (failure: Exception) {
+                // 以前这里没兜底：install 一旦抛异常，协程直接崩，isRunning
+                // 永远停在 true → 按钮永久禁用，之后怎么点都没反应。
+                val why = "执行异常：${failure.javaClass.simpleName}: ${failure.message}"
+                emit(why)
+                IndependentInstaller.reportFailure(why)
+            } finally {
+                isRunning = false
+            }
         }
     }
 
@@ -319,33 +347,72 @@ fun KernelPatchInstallScreen(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(HuiSpace.m)
             ) {
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        ZakoText(
-                            "当前运行形态：${kpMode.label}",
-                            color = when (kpMode) {
-                                KernelPatchMode.MANAGER -> accent
-                                KernelPatchMode.COMPANION -> Color(0xFF00E5FF)
-                                KernelPatchMode.OFFLINE -> Color(0xFFFFB74D)
-                            },
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        ZakoText(
-                            when (kpMode) {
-                                KernelPatchMode.MANAGER ->
-                                    "已是独立 Root 管理器。重新修补会生成新的专属密钥（hj1.*），刷入并重启后仍由本应用独占内核级 Root。"
-                                KernelPatchMode.COMPANION ->
-                                    "当前是辅助器：内核由 APatch / FolkPatch 修补，授权与 KPM 虽全部可用但名单同域、受其限制。" +
-                                        "用本应用重新修补并刷入 boot、重启，即可成为真正的独立 Root 管理器。"
-                                KernelPatchMode.OFFLINE ->
-                                    "SuperCall 未认证。修补并 fastboot 刷入 boot、重启后，本应用即为独立 Root 管理器。"
-                            },
-                            color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
-                        )
+                if (stage == InstallStage.SELECT) {
+                InstallGroup(
+                    title = "KernelPatch 修补/安装",
+                    subtitle = "选择一种方式，点「下一步」执行",
+                    icon = Icons.Default.Build,
+                    expanded = kpExpanded,
+                    onToggle = { kpExpanded = !kpExpanded },
+                    items = kpItems,
+                    selected = selected,
+                    accent = accent,
+                    detail = { mode ->
+                        when (mode) {
+                            KpMode.SELECT_BOOT -> bootUri?.let { "已选：${queryName(context, it) ?: "镜像文件"}" }
+                            KpMode.LOCAL_KPIMG -> kpimgUri?.let { "已选：${queryName(context, it) ?: "KPimg"}" }
+                            else -> null
+                        }
+                    },
+                    onSelect = { mode ->
+                        selected = mode
+                        when (mode) {
+                            KpMode.SELECT_BOOT -> pickBoot.launch("*/*")
+                            KpMode.LOCAL_KPIMG -> pickKpimg.launch("*/*")
+                            KpMode.PATCH_AND_INSTALL, KpMode.INACTIVE_SLOT -> Unit
+                            KpMode.RESTORE -> Unit
+                        }
                     }
-                }
+                )
 
+                InstallGroup(
+                    title = "选择一个启动来恢复到引导分区",
+                    subtitle = "写回原厂镜像 / 回滚修补",
+                    icon = Icons.Default.Refresh,
+                    expanded = restoreExpanded,
+                    onToggle = { restoreExpanded = !restoreExpanded },
+                    items = restoreItems,
+                    selected = selected,
+                    accent = accent,
+                    detail = { mode ->
+                        if (mode == KpMode.RESTORE) restoreUri?.let { "已选：${queryName(context, it) ?: "镜像文件"}" } else null
+                    },
+                    onSelect = { mode ->
+                        selected = mode
+                        if (mode == KpMode.RESTORE) pickRestore.launch("*/*")
+                    }
+                )
+
+                } else {
+                    // 执行页：点「下一步」后才出现，首屏保持纯选项
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ZakoText(
+                                "已选：" + (selected?.let { m ->
+                                    kpItems.firstOrNull { it.mode == m }?.title
+                                        ?: restoreItems.firstOrNull { it.mode == m }?.title
+                                } ?: "未选择"),
+                                color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium
+                            )
+                            ZakoText(
+                                "内核状态：${kpMode.publicLabel} · ${kpMode.short}",
+                                color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
+                            )
+                            TextButton(onClick = { stage = InstallStage.SELECT }) {
+                                ZakoText("返回重新选择", color = accent, fontSize = 12.sp)
+                            }
+                        }
+                    }
                 // ── 一键独立化：辅助器 → 独立生效的 Root 管理器 ──────────────
                 if (kpMode != KernelPatchMode.MANAGER) {
                     GlassCard(Modifier.fillMaxWidth()) {
@@ -364,6 +431,30 @@ fun KernelPatchInstallScreen(
                                     "✔ ${independentState.detail}",
                                     color = accent, fontSize = 12.sp, lineHeight = 17.sp
                                 )
+                                // 预检/执行失败与重启后验收失败都要显著可见。
+                                // 以前失败只往底部日志 append 一行，用户不滚动就
+                                // 完全看不到，观感就是「点了没作用」。
+                                IndependentPhase.FAILED -> {
+                                    ZakoText(
+                                        "✘ 未能开始独立化",
+                                        color = Color(0xFFFFB74D), fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    ZakoText(
+                                        independentState.detail,
+                                        color = Color.White.copy(alpha = 0.88f),
+                                        fontSize = 12.sp, lineHeight = 18.sp
+                                    )
+                                    if (independentState.backupPath.isNotEmpty()) {
+                                        ZakoText(
+                                            "原厂备份：${independentState.backupPath}",
+                                            color = Color.White.huiTertiary, fontSize = 10.sp
+                                        )
+                                    }
+                                    TextButton(onClick = { IndependentInstaller.clearFailure() }) {
+                                        ZakoText("知道了，重新尝试", color = accent, fontSize = 12.sp)
+                                    }
+                                }
                                 IndependentPhase.FAILED_EXTERNAL,
                                 IndependentPhase.FAILED_OFFLINE -> {
                                     ZakoText(
@@ -417,7 +508,7 @@ fun KernelPatchInstallScreen(
                                 IndependentPhase.IDLE -> {
                                     Button(
                                         onClick = { runIndependent() },
-                                        enabled = !isRunning && rooted,
+                                        enabled = !isRunning,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         ZakoText(
@@ -425,9 +516,13 @@ fun KernelPatchInstallScreen(
                                             color = Color.White, fontSize = 13.sp
                                         )
                                     }
+                                    // 不再因首页状态未判定为 Working 就把按钮灰掉：
+                                    // 旧版这样会被系统直接吞掉点击，用户毫无反馈。
+                                    // 现在点下去一定会现场检测并在这里显示原因。
                                     if (!rooted) {
                                         ZakoText(
-                                            "当前无 Root：App 不能写 boot 分区。请用「选择要修补的镜像」导出后由电脑 fastboot 刷入。",
+                                            "首页状态尚未确认 Root：点上方按钮会现场检测；若确实无 Root，" +
+                                                "App 写不了 boot 分区，请改用「选择要修补的镜像」导出后由电脑 fastboot 刷入。",
                                             color = Color(0xFFFFB74D), fontSize = 11.sp, lineHeight = 16.sp
                                         )
                                     }
@@ -436,62 +531,6 @@ fun KernelPatchInstallScreen(
                         }
                     }
                 }
-
-                if (!rooted) {
-                    GlassCard(Modifier.fillMaxWidth()) {
-                        ZakoText(
-                            "当前未取得 Root：仍可修补本地镜像并导出，刷回后重启即可获得内核级 Root。",
-                            color = Color.White.copy(alpha = 0.82f),
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp
-                        )
-                    }
-                }
-
-                InstallGroup(
-                    title = "KernelPatch 修补/安装",
-                    subtitle = "选择一种方式，点「下一步」执行",
-                    icon = Icons.Default.Build,
-                    expanded = kpExpanded,
-                    onToggle = { kpExpanded = !kpExpanded },
-                    items = kpItems,
-                    selected = selected,
-                    accent = accent,
-                    detail = { mode ->
-                        when (mode) {
-                            KpMode.SELECT_BOOT -> bootUri?.let { "已选：${queryName(context, it) ?: "镜像文件"}" }
-                            KpMode.LOCAL_KPIMG -> kpimgUri?.let { "已选：${queryName(context, it) ?: "KPimg"}" }
-                            else -> null
-                        }
-                    },
-                    onSelect = { mode ->
-                        selected = mode
-                        when (mode) {
-                            KpMode.SELECT_BOOT -> pickBoot.launch("*/*")
-                            KpMode.LOCAL_KPIMG -> pickKpimg.launch("*/*")
-                            KpMode.PATCH_AND_INSTALL, KpMode.INACTIVE_SLOT -> Unit
-                            KpMode.RESTORE -> Unit
-                        }
-                    }
-                )
-
-                InstallGroup(
-                    title = "选择一个启动来恢复到引导分区",
-                    subtitle = "写回原厂镜像 / 回滚修补",
-                    icon = Icons.Default.Refresh,
-                    expanded = restoreExpanded,
-                    onToggle = { restoreExpanded = !restoreExpanded },
-                    items = restoreItems,
-                    selected = selected,
-                    accent = accent,
-                    detail = { mode ->
-                        if (mode == KpMode.RESTORE) restoreUri?.let { "已选：${queryName(context, it) ?: "镜像文件"}" } else null
-                    },
-                    onSelect = { mode ->
-                        selected = mode
-                        if (mode == KpMode.RESTORE) pickRestore.launch("*/*")
-                    }
-                )
 
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(HuiSpace.s)) {
@@ -514,20 +553,6 @@ fun KernelPatchInstallScreen(
                     }
                 }
 
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ZakoText("KPM 内核模块", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        ZakoText(
-                            "刷入修补镜像并重启、SuperCall 认证通过后，在这里加载 .kpm、查看已加载模块、卸载或执行 control。" +
-                                "KPM 与「模块」tab 里的系统模块不是一回事。",
-                            color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
-                        )
-                        OutlinedButton(onClick = onOpenKpm, modifier = Modifier.fillMaxWidth()) {
-                            ZakoText("打开 KPM 管理", color = accent, fontSize = 13.sp)
-                        }
-                    }
-                }
-
                 if (logs.isNotEmpty()) {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -544,18 +569,28 @@ fun KernelPatchInstallScreen(
                         }
                     }
                 }
+                }
                 Spacer(Modifier.height(HuiSpace.s))
             }
 
             Button(
-                onClick = { runNext() },
+                onClick = {
+                    if (stage == InstallStage.SELECT) stage = InstallStage.EXECUTE else runNext()
+                },
                 enabled = selected != null && !isRunning,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = HuiSpace.s),
                 colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black)
             ) {
-                ZakoText(if (isRunning) "处理中…" else "下一步", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                ZakoText(
+                    when {
+                        isRunning -> "处理中…"
+                        stage == InstallStage.SELECT -> "下一步"
+                        else -> "开始执行"
+                    },
+                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

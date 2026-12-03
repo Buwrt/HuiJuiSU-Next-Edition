@@ -56,7 +56,7 @@ fun ToolScreen(
         ),
         "进阶管理" to listOf(
             ToolItem("方舟快照", "查看与删除旧快照", Icons.Default.Archive, onNavigateToArk),
-            ToolItem("隐藏与核心设置", "核心状态、接口能力与恢复模式", Icons.Default.VisibilityOff, onNavigateToHiding)
+            ToolItem("隐藏与清理", "隐藏名单 · 11 类痕迹 · 一键可逆恢复", Icons.Default.VisibilityOff, onNavigateToHiding)
         ),
         "设备与测试" to listOf(
             ToolItem("硬件信息", "处理器、内存与设备信息", Icons.Default.Info, onNavigateToHardware),

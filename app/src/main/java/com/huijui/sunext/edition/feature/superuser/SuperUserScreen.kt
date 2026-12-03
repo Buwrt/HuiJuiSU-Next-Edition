@@ -140,7 +140,7 @@ fun SuperUserScreen(onOpenKpInstall: () -> Unit = {}) {
                     )
                     if (kpMode.isActive) {
                         ZakoText(
-                            "${kpMode.label} · ${kpMode.short}",
+                            "${kpMode.publicLabel} · ${kpMode.short}",
                             color = if (kpMode == com.huijui.sunext.edition.core.root.KernelPatchMode.MANAGER)
                                 accent else Color(0xFF00E5FF),
                             fontSize = 10.sp

@@ -103,6 +103,7 @@ fun ToolboxScreen(
     onNavigateToRootCheck: () -> Unit,
     onNavigateToKpInstall: () -> Unit,
     onNavigateToKpm: () -> Unit,
+    onNavigateToHiding: () -> Unit,
     onNavigateToSuperuser: () -> Unit,
     onNavigateToAppearanceBackup: () -> Unit,
     onNavigateToDiagnostics: () -> Unit,
@@ -235,6 +236,7 @@ fun ToolboxScreen(
             }
             item { QuickActionCard(Icons.Default.Build, "修补 / 安装", "boot / init_boot · KernelPatch", accent, onNavigateToKpInstall, horizontal = columnCount == 1) }
             item { QuickActionCard(Icons.Default.Extension, "KPM 管理", "加载 / 卸载内核补丁模块", Color(0xFF00E5FF), onNavigateToKpm, horizontal = columnCount == 1) }
+            item { QuickActionCard(Icons.Default.VisibilityOff, "隐藏与清理", "隐藏名单 · 11 类痕迹 · 一键可逆恢复", Color(0xFF7E57C2), onNavigateToHiding, horizontal = columnCount == 1) }
             item { QuickActionCard(Icons.Default.VerifiedUser, "兼容诊断", "只读检查权限来源与兼容范围", Color(0xFF90A4AE), onNavigateToRootCheck, horizontal = columnCount == 1) }
             item { QuickActionCard(Icons.Default.Security, "应用授权", readiness.policyLabel, Color(0xFF81C784), onNavigateToSuperuser, horizontal = columnCount == 1) }
             item { QuickActionCard(Icons.Default.Extension, "模块管理", readiness.moduleLabel, Color(0xFF8B5CF6), onNavigateToModule, horizontal = columnCount == 1) }
@@ -598,7 +600,7 @@ private fun statusTitle(status: HuiRootStatus): String = when (status) {
     is HuiRootStatus.Locked -> "已锁定"
     is HuiRootStatus.Working -> when (status.engine) {
         HuiEngine.KERNEL_PATCH -> "工作中 · Root 管理器"
-        HuiEngine.KERNEL_PATCH_COMPANION -> "工作中 · 辅助器"
+        HuiEngine.KERNEL_PATCH_COMPANION -> "工作中 (KernelPatch)"
         HuiEngine.HUI_NATIVE -> "工作中 (HUI)"
         HuiEngine.HUI_ALONGSIDE -> "工作中 (HUI · ${managerLabel(status.manager)})"
         HuiEngine.HUI_STALE -> "引擎未响应"
@@ -620,9 +622,9 @@ private fun subtitled(status: HuiRootStatus): String = when (status) {
     is HuiRootStatus.Working -> when (status.engine) {
         // 管理器形态：展示版本 / SuperCall / KPM 详情
         HuiEngine.KERNEL_PATCH -> status.detail
-        // 辅助器形态：能力全开但必须标注来源，并给出成为独立管理器的路径
+        // 外部内核：统一按「安装 / 修补」引导，不强调身份标签
         HuiEngine.KERNEL_PATCH_COMPANION ->
-            "${status.detail}\n要真正独立生效：进「安装」页点「一键成为独立 Root 管理器」（自动备份 + 原地刷写 + 写后校验 + 重启验收），无需电脑 fastboot"
+            "${status.detail}\n要独立获取 Root：进「安装」页完成修补并安装（自动备份 + 原地刷写 + 写后校验 + 重启验收），无需电脑 fastboot"
         HuiEngine.HUI_STALE ->
             "${status.detail} · KernelPatch 未激活或 SuperKey 不匹配；" +
                 "请在「修补 / 安装」填入刷入时用的同一 SuperKey 后点右上角刷新，" +

@@ -671,3 +671,74 @@ debug+release 双包、v1.0.0 资产全部不动。这一轮是**落地闭环**�
 按提示用原厂备份恢复，不要反复刷。刷机前务必确认备份可取。
 本项目此前所有修补日志只证明**镜像生成成功**，不证明重启后内核在线；
 这一轮的重启验收就是为了补上这个缺口。
+
+## 隐藏与清理 + 修补页对齐 + 身份措辞收敛
+
+### 三项确认口径
+
+1. 隐藏效果：**隐藏名单 + 痕迹清理（App 层）**，不承诺内核级隐藏
+2. 修补页：**完全对齐 APatch / FolkPatch 截图**（纯选项页，没有别的东西）
+3. 辅助器：**保留但不强调**；首页 / 安装页不再出现「辅助器」字样，统一按
+   「安装 / 修补」引导；外部内核只在诊断类页面标注
+
+### 一、隐藏名单 + 痕迹清理（比 APatch / FolkPatch 覆盖更广）
+
+新增 `feature/hide/HideScreen.kt`，首页快捷卡「隐藏与清理」与工具页入口都可进入。
+复用 `AppRoutes.HIDING`（此前只是 `BuiltinCoreScreen` 占位）。
+
+| 新增 | 作用 |
+| --- | --- |
+| `HideConfig.kt` | 隐藏名单、11 项开关的 SharedPreferences 持久化，默认全开 |
+| `RootTraceCleaner.kt` | 读 assets 脚本、注入开关与名单、写 filesDir 后经 RootExec 执行，逐行回传日志 |
+| `assets/hide/clean.sh` | 11 类检测点收敛脚本，**全部 mv 备份 + manifest，绝不 rm** |
+| `assets/hide/restore.sh` | 按 manifest 原样恢复，含 `pm unhide` 解除图标隐藏 |
+
+11 类检测点：`su` 路径收敛、管理器包名核查、KernelPatch 残留、KPM 残留、
+修补产物、其它 root 方案残留、`/proc/mounts` 特征、`getprop` 特征、日志与 ANR、
+隐藏名单内应用的检测缓存、本应用桌面图标（`pm hide`）。
+
+比 APatch / FolkPatch 更好的点（都在 App 层可兑现的范围内）：
+
+- **维度更全**：从「su + 包名」扩到 11 类，含 KPM / 修补产物 / 挂载与属性特征
+- **全部可逆**：任何被收敛项都写 manifest，一键恢复原样，包括桌面图标
+- **隐藏名单下发**：写到 `/data/local/tmp/huijui_hide_targets`，供后续可选的
+  内核隐藏 KPM 消费，形成 App 层 → 内核层扩展点
+- **逐项开关 + 逐行日志**，失败项明确列出，不假装成功
+
+⚠️ **边界（页面顶部原样展示，不夸大）**：kpimg 是上游 KernelPatch 预编译二进制，
+`syscall 45`、内核 KPM hook、`/data/adb/apd` 都在内核态，App 层清理改不了内核特征。
+要内核级隐藏必须按设备内核版本编译隐藏 KPM 并逐台真机验收。
+
+### 二、修补页严格两阶段（对齐截图）
+
+`KernelPatchInstallScreen` 新增 `InstallStage { SELECT, EXECUTE }`：
+
+- **SELECT**（首屏）：只有 4 个单选项 + 「选择一个启动来恢复到引导分区」折叠组
+  + 底部「下一步」。形态卡、一键独立化卡、SuperKey、KPM 卡、执行日志、未 Root
+  提示**全部从首屏移除** —— 视觉与截图一致，没有别的东西。
+- **EXECUTE**（点「下一步」后）：出现「已选方式 / 内核状态 / 返回重新选择」卡，
+  以及一键独立化、SuperKey 输入、执行日志。底部按钮由「下一步」变「开始执行」。
+
+能力一项没删：KPM 入口在首页快捷卡；一键独立化与修补执行都在 EXECUTE 页；
+`runNext()` 的 5 个分支原样保留。
+
+### 三、身份措辞收敛（保留双模式，不强调）
+
+`KernelPatchMode` 新增 `publicLabel` / `publicBanner`：
+
+| 位置 | 改动 |
+| --- | --- |
+| 首页状态卡 | 「工作中 · 辅助器」→ 「工作中 (KernelPatch)」（青色保留作视觉区分） |
+| 首页副标题 / 引导卡 | 改为「按安装 / 修补引导」「可独立安装」，按钮「去修补 / 安装」 |
+| 首页 policyLabel | 「辅助器 · 」→「内核 · 」 |
+| KPM 页 / 超级用户页 / 安装执行页 | `label` → `publicLabel`，banner → `publicBanner` |
+| `RootStatusRepository.describe` | 用 `publicLabel`，同域提示改成「可在安装页刷入专属内核」 |
+| 诊断类页面 | `HuijuiDeviceBridge` / `RootMigrationPlan` / `diagnostic()` **保留**「辅助器」精确标注 |
+
+`label` / `banner` 字段不删，诊断与失败排错仍能看到准确身份。
+
+### 不变
+
+上游仍是 `bmax121/APatch`；`kpimg` / `kptools` 仍由 CI 从 KernelPatch 0.13.9
+拉取；JNI SuperCall、专属派生密钥、一键独立化闭环、双模式、自签密钥、
+debug+release 双包、v1.0.0 资产全部不动。

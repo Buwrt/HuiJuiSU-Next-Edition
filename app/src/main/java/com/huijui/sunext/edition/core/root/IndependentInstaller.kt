@@ -37,6 +37,8 @@ enum class IndependentPhase {
     PENDING_REBOOT,
     /** 重启后已认证专属内核 */
     SUCCESS,
+    /** 预检或执行阶段失败（未刷写 / 刷写未确认），detail 带具体原因 */
+    FAILED,
     /** 重启后仍是外部内核（辅助器） */
     FAILED_EXTERNAL,
     /** 重启后 SuperCall 完全离线 */
@@ -116,10 +118,26 @@ object IndependentInstaller {
         _state.value = IndependentState()
     }
 
+    /** 重试时只清掉可见失败态，绝不动 pending 标记（那是重启验收用的）。 */
+    fun clearFailure() {
+        if (_state.value.phase == IndependentPhase.FAILED) _state.value = IndependentState()
+    }
+
     /**
      * 一键独立化主流程。返回是否刷写并校验成功；**成功不等于已经独立生效**，
      * 必须重启后由 [reconcileOnBoot] 验收。
      */
+    /**
+     * 任何失败都必须写进 [state]：以前只往执行日志里 append 一行，
+     * 日志在长列表底部、用户不滚动就看不见，观感就是「点了没作用」。
+     */
+    private fun fail(why: String, backup: String = "") = reportFailure(why, backup)
+
+    /** 供 UI 在协程异常兜底时调用，保证「点了没作用」永远变成可见错误。 */
+    fun reportFailure(why: String, backup: String = "") {
+        _state.value = IndependentState(IndependentPhase.FAILED, why, backup)
+    }
+
     suspend fun install(
         context: Context,
         superKey: String,
@@ -128,22 +146,42 @@ object IndependentInstaller {
         val key = superKey.trim()
         val keyError = SuperKeyVault.validate(key)
         if (keyError != null) {
-            emit("SuperKey 未就绪：$keyError")
+            val why = "SuperKey 未就绪：$keyError"
+            emit(why)
+            fail(why)
             return@withContext false
         }
 
         emit("── 一键成为独立 Root 管理器 ──")
-        emit("当前运行形态：${KernelPatchBackend.currentMode().label}")
+        val mode = KernelPatchBackend.currentMode()
+        emit("当前内核：${mode.publicLabel}")
+
+        // 关键前置：一键独立化必须「借当前内核的 Root」写 boot 分区。
+        // 若 SuperCall 未认证，说明输入框里的密钥认不了当前跑着的
+        // FolkPatch / APatch 内核（常见原因：用户填了一个准备给新内核用的
+        // 新密钥，把原来能认证的旧密钥覆盖了）。这时候不能闷头往下走。
+        if (mode == KernelPatchMode.OFFLINE) {
+            val why = "SuperCall 未认证：请填入「当前内核」（FolkPatch / APatch）正在使用的 SuperKey，" +
+                "让首页显示「工作中」后再点独立化。" +
+                "不要填一个全新的密钥——它会覆盖掉能借 Root 的旧密钥。"
+            emit(why)
+            fail(why)
+            return@withContext false
+        }
 
         if (!RootExec.ensureRoot()) {
-            emit("当前没有可用 Root，App 无法从无 Root 状态写入 boot 分区。")
-            emit("请改用「选择要修补的镜像」导出后，用电脑 fastboot flash boot 刷入并重启。")
+            val why = "当前有 SuperCall 认证但拿不到 Root 命令通道，App 无法写 boot 分区。" +
+                "请确认上面的 SuperKey 可提权；或改用「选择要修补的镜像」导出后由电脑 fastboot 刷入。"
+            emit(why)
+            fail(why)
             return@withContext false
         }
 
         val resolved = KernelPatchBootPatcher.resolveBootTarget(context)
         if (resolved == null) {
-            emit("无法定位当前启动分区（boot / init_boot），已停止")
+            val why = "无法定位当前启动分区（boot / init_boot），已停止。请确认已取得 Root 且内核资产就绪。"
+            emit(why)
+            fail(why)
             return@withContext false
         }
         val blockDev = resolved.substringBefore('|')
@@ -160,7 +198,10 @@ object IndependentInstaller {
         val result = KernelPatchBootPatcher.flash(context, derived, blockDev, target)
         if (result.log.isNotBlank()) emit("── 脚本输出 ──\n" + result.log.takeLast(1600))
         if (!result.ok || !result.writeVerified) {
-            emit("独立化未完成：${result.message}")
+            val why = "独立化未完成：${result.message}。" +
+                "原厂镜像未改动或已由脚本保留备份，请勿重启；可在日志里查 STOCK_BACKUP。"
+            emit(why)
+            fail(why, result.backup?.absolutePath.orEmpty())
             return@withContext false
         }
 
@@ -189,7 +230,7 @@ object IndependentInstaller {
         )
         emit("✔ 镜像已写入 ${target.label} 并通过写后校验")
         emit("下一步：点「立即重启」（或手动重启）。重启后本应用会自动核验是否为独立管理器。")
-        emit("若重启后仍显示「辅助器」，说明刷写未生效——用上面的原厂备份恢复即可。")
+        emit("若重启后仍未显示「Root 管理器」，说明刷写未生效——用上面的原厂备份恢复即可。")
         return@withContext true
     }
 

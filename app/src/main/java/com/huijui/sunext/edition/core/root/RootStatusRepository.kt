@@ -235,13 +235,13 @@ object RootStatusRepository {
     ): String = when (kind) {
         HuiEngine.KERNEL_PATCH, HuiEngine.KERNEL_PATCH_COMPANION -> buildString {
             val mode = engine.kernelPatchMode
-            append(mode.label).append(" · KernelPatch 内核在线 · 补丁 0.13.9 · SuperCall 认证通过")
+            append(mode.publicLabel).append(" · KernelPatch 内核在线 · 补丁 0.13.9 · SuperCall 认证通过")
             // sc_kp_ver 返回内核补丁版本码（FolkPatch 首页「版本: xxxxx」同款）
             val v = engine.kernelPatchVersion
             if (v > 0) append(" · 版本码 $v")
             append(" · KPM 就绪 · ").append(mode.short)
             if (mode == KernelPatchMode.COMPANION) {
-                append(" · 授权名单与 APatch / FolkPatch 同域，能力受该内核限制")
+                append(" · 可在「安装」页刷入本应用专属内核，独立取得 Root")
             }
         }
         HuiEngine.HUI_NATIVE -> "HUI 模式 · 原生 Root 授权已确认"
