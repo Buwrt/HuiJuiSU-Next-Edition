@@ -136,9 +136,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" dist/*.apk dist/SHA256SUMS \
-            dist/APK-SIGNATURE.txt dist/build-info.txt \
-            --title "HuiJuiSU $GITHUB_REF_NAME" --generate-notes
+          # 幂等：Release 已存在时只覆盖上传资产，避免重复建 Release 报红叉
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release 已存在，覆盖上传双包与校验文件"
+            gh release upload "$GITHUB_REF_NAME" dist/*.apk dist/SHA256SUMS \
+              dist/APK-SIGNATURE.txt dist/build-info.txt --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/*.apk dist/SHA256SUMS \
+              dist/APK-SIGNATURE.txt dist/build-info.txt \
+              --title "HuiJuiSU $GITHUB_REF_NAME" --generate-notes
+          fi
 
       # 构建日志与 APK 同时回写到 ci-output 分支。
       # 该分支不在 on.push.branches 中，不会触发新一轮构建；
