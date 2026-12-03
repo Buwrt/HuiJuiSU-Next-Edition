@@ -1,6 +1,8 @@
 package com.huijui.sunext.edition.core.root
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import java.io.File
 
 /**
@@ -104,21 +106,26 @@ internal object KernelPatchBootPatcher {
             "sh", File(dir, "boot_patch.sh").absolutePath,
             superKey, image.absolutePath, "false"
         )
-        val result = BoundedProcessRunner.run(
-            argv, timeoutMs = 180_000, mergeError = true,
-            maxOutputBytes = 64 * 1024, maxLines = 512,
-            launcher = { command, merge ->
-                ProcessBuilder(command)
-                    .directory(dir)
-                    .redirectErrorStream(merge)
-                    .apply {
-                        environment().remove("PATCHVBMETAFLAG")
-                        environment().remove("KEEPVERITY")
-                        environment().remove("KEEPFORCEENCRYPT")
-                    }
-                    .start()
-            }
-        )
+        // BoundedProcessRunner.run 是 suspend 函数；修补本身是耗时 IO，
+        // 这里在 IO 调度器上开一个局部协程作用域，保持 patch() 为普通函数，
+        // 便于 UI 层从后台线程直接调用。
+        val result = runBlocking(Dispatchers.IO) {
+            BoundedProcessRunner.run(
+                argv, timeoutMs = 180_000, mergeError = true,
+                maxOutputBytes = 64 * 1024, maxLines = 512,
+                launcher = { command, merge ->
+                    ProcessBuilder(command)
+                        .directory(dir)
+                        .redirectErrorStream(merge)
+                        .apply {
+                            environment().remove("PATCHVBMETAFLAG")
+                            environment().remove("KEEPVERITY")
+                            environment().remove("KEEPFORCEENCRYPT")
+                        }
+                        .start()
+                }
+            )
+        }
         val output = listOfNotNull(
             result.stdout.takeIf { it.isNotBlank() },
             result.diagnostic
