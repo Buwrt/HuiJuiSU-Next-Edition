@@ -302,3 +302,80 @@ Kotlin 编译由两库 GitHub Actions 实际构建验证。
 
 版本码 `sc_kp_ver` 与 FolkPatch 首页「版本: 115404」同源；补丁版本
 `0.13.9` 与 `kpimg` / `kp_version.h` 一致。
+
+## 超级用户页「给不了权限」与「三个管理器共用一份 boot」
+
+### 现象
+
+「超级用户」页所有应用显示 `未核验`、开关灰色不可点，提示：
+> 当前 HUI LKM 未实现应用授权接口；写入本地名单不会授予或撤销 Root
+
+而同一台设备上 FolkPatch 显示「超级用户 6 / 系统模块 6」。
+
+### 根因
+
+`HuijuiDeviceBridge` 是旧 HUI LKM / Magisk 时代留下的授权适配层：
+`supportsPolicyManagement()` 只认 Magisk 系列，走
+`magisk --sqlite` 读写 `policies` 表；`RootManager.HUIJUI` 被明确归入
+`Unsupported`，`unsupportedReason()` 直接写死「HUI LKM 未实现应用授权接口」。
+
+于是 `readPolicyState()` 永远返回 `Unsupported` → `SuperUserScreen` 的
+`policyKnown=false` → `Switch(enabled = policyKnown && enabled)` 被禁用。
+
+**但项目里早就有 `KernelPatchBackend.grant/revoke/suUids`**
+（对应 `sc_su_grant_uid` / `sc_su_revoke_uid` / `sc_su_allow_uids`），
+也就是内核里那份全局 su allow list —— 只是从来没接进授权页。
+截图那句提示是**过时文案**，不是能力缺失。
+
+### 一份 boot 能不能给 APatch / FolkPatch / HuiJuiSU 三个共用？
+
+**能，且这正是 KernelPatch 的设计。** 协议层三者的 JNI 都是同一套
+`supercall.h`：syscall 45、魔数 `0x1158`、同样的命令码与版本码。
+
+```
+修补一次 boot  →  注入一份 kpimg + 烧入一个 SuperKey
+                        │
+        ┌───────────────┼───────────────┐
+     APatch          FolkPatch      HuiJuiSU
+        └────── 同一个 SuperKey ──────┘
+                        │
+        连的是同一个内核补丁、同一份 su allow list、同一份 KPM 列表
+```
+
+- **不需要**给三个管理器各修补一次，**也不能**同时刷三份 boot；
+- 授权名单存在**内核**里，是全局的：本应用拨开关，APatch / FolkPatch
+  打开看到的也是同一份（图二 FolkPatch 的「超级用户 6」就是这份名单）；
+- 三个 App 可以同时安装并存，互不覆盖 boot。
+
+### 成立条件（缺一个就认证失败）
+
+| 条件 | 不满足的后果 |
+| --- | --- |
+| 修补镜像已 `fastboot flash boot` 并**重启** | 内核没换，SuperCall 无响应 |
+| 三个 App 填**同一个 SuperKey** | `sc_ready` 返回 false，认证不通过 |
+| App 内 `kp_version.h` 与 `kpimg` 版本码一致（0.13.9） | 内核拒绝 SuperCall |
+| SuperKey 不是 `"su"` 等弱口令 | 本应用拒绝保存（FolkPatch 4.3~V5.0-KP-0.13.8 硬编码默认 `"su"` 的本地提权漏洞） |
+
+⚠️ 若现有内核由老版 FolkPatch 用默认 `"su"` 修补，本应用**拒绝**该弱密钥，
+只能用自定义 key 重新修补**一次**；之后三个 App 都填这个 key 即可共用。
+
+### 本轮改动
+
+| 文件 | 改动 |
+| --- | --- |
+| `HuijuiDeviceBridge.kt` | `kernelPatchPolicyAvailable()` = `KernelPatchBackend.isReady()`；`supportsPolicyManagement` 纳入 KernelPatch；`updatePolicy` 走 `grant/revoke` 并**回读内核名单**校验；`readPolicyState` 用 `suUids()` 映射包名返回 `Confirmed(manager, packages)`；删除过时的「HUI LKM 未实现」文案，改为「填入同一 SuperKey 即可共用同一份内核名单，无需重刷 boot」 |
+| `RootPolicyState.kt` | `Confirmed` 详情说明「已从 KernelPatch 内核回读，与 APatch / FolkPatch 共用同一份名单」 |
+| `KernelPatchInstallScreen.kt` | SuperKey 说明补「一份 boot 只烧一个 key，三个 App 共用，无需各刷一次」 |
+
+`manager` 取本次 `RootManagerDetector.detect()` 的结果，与
+`VerifiedPolicyStore` 的 `lease.manager` 对齐，避免快照被判成「授权后端已变化」。
+
+### 验收
+
+1. 装最新版 → 「修补 / 安装」填入**刷入 boot 时用的同一个 SuperKey**
+2. 回首页刷新 → 显示「工作中 (KernelPatch)」
+3. 进「超级用户」→ 提示变为「已从 KernelPatch 内核（SuperCall）回读授权名单…」，
+   应用行显示「已授权 N」、开关可点
+4. 拨动任一开关 → Toast 无报错、列表回读保持；打开 APatch / FolkPatch
+   看到的授权数应与本应用一致
+

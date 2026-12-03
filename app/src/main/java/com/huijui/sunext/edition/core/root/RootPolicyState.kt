@@ -11,7 +11,11 @@ sealed interface RootPolicyState {
     val canManage: Boolean get() = this is Confirmed
     val detail: String get() = when (this) {
         Loading -> "正在核验底层授权，旧名单暂不显示。"
-        is Confirmed -> "已从 ${manager.displayName} 回读授权列表；修改后会再次校验。"
+        is Confirmed -> if (manager in setOf(RootManager.HUIJUI, RootManager.HUIJUI_ULTRA)) {
+            "已从 KernelPatch 内核（SuperCall）回读授权名单；与 APatch / FolkPatch 共用同一份内核名单，修改后会再次回读校验。"
+        } else {
+            "已从 ${manager.displayName} 回读授权列表；修改后会再次校验。"
+        }
         is Unsupported -> reason
         is Failed -> reason
     }

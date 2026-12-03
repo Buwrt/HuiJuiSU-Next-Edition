@@ -347,7 +347,8 @@ fun KernelPatchInstallScreen(
                         ZakoText("SuperKey（首次修补必填）", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         ZakoText(
                             "8–63 位，字母 / 数字 / _ . -，禁止 su 等默认口令。会加密保存在本机，并写入修补后的内核。" +
-                                "若当前内核由 APatch / FolkPatch 修补，这里必须填当时用的同一个 SuperKey，否则 SuperCall 认证不通过、首页不会显示「工作中」。",
+                                "一份修补 boot 只烧一个 SuperKey：APatch / FolkPatch / 本应用填同一个 key 即可共用这份内核，" +
+                                "授权名单也是同一份，无需各刷一次。key 不匹配会导致 SuperCall 认证失败、首页不显示「工作中」。",
                             color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
                         )
                         OutlinedTextField(

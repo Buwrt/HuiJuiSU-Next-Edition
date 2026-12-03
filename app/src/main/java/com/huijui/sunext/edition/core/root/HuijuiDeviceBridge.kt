@@ -15,9 +15,22 @@ object HuijuiDeviceBridge {
         RootManager.MAGISK, RootManager.MAGISK_WEAVEMASK, RootManager.MAGISK_KITSUNE,
         RootManager.MAGISK_ALPHA, RootManager.MAGISK_DELTA
     )
+    private val KERNEL_PATCH_MANAGERS = setOf(RootManager.HUIJUI, RootManager.HUIJUI_ULTRA)
+
+    /**
+     * 内核授权后端是否可用。
+     *
+     * 一份被 KernelPatch 修补过的 boot 里只有一份 kpimg 和一个 SuperKey。
+     * 只要本应用用同一个 SuperKey 通过 SuperCall 认证，就能直接读写内核里
+     * 那份全局 su allow list —— APatch、FolkPatch 与本应用看到的是同一份名单，
+     * 不需要、也不能为三个管理器各刷一份 boot。
+     */
+    private fun kernelPatchPolicyAvailable(): Boolean = KernelPatchBackend.isReady()
 
     /** Adapter availability only; each operation still requires backend confirmation. */
-    fun supportsPolicyManagement(manager: RootManager): Boolean = manager in MAGISK_MANAGERS
+    fun supportsPolicyManagement(manager: RootManager): Boolean =
+        manager in MAGISK_MANAGERS ||
+            (kernelPatchPolicyAvailable() && manager in KERNEL_PATCH_MANAGERS)
 
     fun getAppUid(context: Context, packageName: String): Int = try {
         if (!PACKAGE_NAME.matches(packageName)) -1
@@ -40,6 +53,26 @@ object HuijuiDeviceBridge {
                 return@withContext fail("此应用被当前授权规则拒绝")
             }
             val manager = RootManagerDetector.detect(forceRefresh = true)
+
+            // ---------- KernelPatch / APatch 共用的内核授权通道 ----------
+            // sc_su_grant_uid / sc_su_revoke_uid 直接改内核里的 su allow list。
+            // 同一份修补 boot 上 APatch、FolkPatch 与本应用读写的是同一份名单，
+            // 所以这里拨开关，另两个管理器打开也会看到相同结果。
+            if (kernelPatchPolicyAvailable() && manager in KERNEL_PATCH_MANAGERS) {
+                val rc = if (grant) KernelPatchBackend.grant(uid) else KernelPatchBackend.revoke(uid)
+                if (rc != 0L) {
+                    return@withContext fail(
+                        "KernelPatch 拒绝修改授权（rc=$rc）。请确认 SuperKey 与刷入 boot 时用的完全一致"
+                    )
+                }
+                // 写入后必须回读内核名单确认，不能只信一次调用的返回码。
+                val present = uid in KernelPatchBackend.suUids()
+                if (present != grant) {
+                    return@withContext fail("授权写入后内核回读不一致，请重新核验授权")
+                }
+                return@withContext true
+            }
+
             if (manager !in MAGISK_MANAGERS) {
                 return@withContext fail(unsupportedReason(manager))
             }
@@ -65,6 +98,18 @@ object HuijuiDeviceBridge {
     suspend fun readPolicyState(context: Context): RootPolicyState = withContext(Dispatchers.IO) {
         try {
             val manager = RootManagerDetector.detect(forceRefresh = true)
+
+            // 内核名单是全局的：读到的就是 APatch / FolkPatch 看到的那一份。
+            // manager 必须取本次 detect 的结果，才能与 VerifiedPolicyStore 的
+            // lease.manager 对齐，否则快照会被判成「授权后端已变化」而丢弃。
+            if (kernelPatchPolicyAvailable() && manager in KERNEL_PATCH_MANAGERS) {
+                val packages = KernelPatchBackend.suUids().asSequence()
+                    .flatMap { uid -> context.packageManager.getPackagesForUid(uid).orEmpty().asSequence() }
+                    .filter { it != context.packageName }
+                    .toSet()
+                return@withContext RootPolicyState.Confirmed(manager, packages)
+            }
+
             if (!supportsPolicyManagement(manager)) {
                 return@withContext RootPolicyState.Unsupported(unsupportedReason(manager))
             }
@@ -87,9 +132,13 @@ object HuijuiDeviceBridge {
 
     private fun unsupportedReason(manager: RootManager): String = when (manager) {
         RootManager.HUIJUI, RootManager.HUIJUI_ULTRA ->
-            "当前 HUI LKM 未实现应用授权接口；写入本地名单不会授予或撤销 Root"
+            "KernelPatch 内核未激活或 SuperKey 不匹配。请在「修补 / 安装」填入刷入 boot 时用的同一 SuperKey，" +
+                "回首页刷新后即可管理授权；这份名单与 APatch / FolkPatch 共用"
+        RootManager.APATCH, RootManager.FOLKPATCH ->
+            "已检测到 ${manager.displayName} 修补的内核，但当前 SuperKey 认证未通过。" +
+                "填入刷入时用的同一个 SuperKey，本应用即可直接读写同一份内核授权名单，无需重刷 boot"
         RootManager.NONE, RootManager.UNKNOWN, RootManager.SHIZUKU ->
-            "尚未确认可写入的 Root 授权后端"
+            "尚未确认可写入的 Root 授权后端；请先修补并刷入 KernelPatch 内核，或对齐 SuperKey"
         else -> "请在 ${manager.displayName} 中修改授权；本管理器未接入其授权接口"
     }
 
