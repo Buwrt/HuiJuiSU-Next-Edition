@@ -61,11 +61,25 @@ fi
   abort "镜像内未找到 kernel，已停止修补"
 }
 
-kallsyms_out=$(./kptools -i kernel -f 2>&1)
-kallsyms_rc=$?
-[ "$kallsyms_rc" -eq 0 ] || abort "内核信息读取失败：$kallsyms_out"
-printf '%s\n' "$kallsyms_out" | grep -q 'CONFIG_KALLSYMS=y' || \
-  abort "内核未开启 CONFIG_KALLSYMS，KernelPatch 无法定位符号，已停止修补"
+# ---------- 内核信息 / KALLSYMS 校验 ----------
+# 严禁把 kptools 输出塞进 shell 变量再用 printf 传给外部命令：
+# 部分设备 `-f` 会 dump 完整符号表（数 MB），而 Linux 对单个 argv 参数有
+# MAX_ARG_STRLEN（通常 128 KiB）硬限制，/system/bin/printf 会直接报
+# "Argument list too long"；grep 拿到空输入后又误报"未开启 KALLSYMS"。
+# 这里落盘再 grep，全程走文件，不经过 argv，同时保留 rc 与输出便于诊断。
+INFO_FILE=kallsyms.info
+if ! ./kptools -i kernel -f > "$INFO_FILE" 2>&1; then
+  echo "- 内核信息读取失败，末尾输出："
+  tail -n 5 "$INFO_FILE" >&2
+  abort "kptools 无法解析 kernel，已停止修补"
+fi
+[ -s "$INFO_FILE" ] || abort "内核信息为空，无法判定 KALLSYMS 状态"
+echo "- 内核信息已读取：$(wc -c < "$INFO_FILE") 字节"
+grep -q 'CONFIG_KALLSYMS=y' "$INFO_FILE" || {
+  echo "- 内核信息摘要（前 6 行）："
+  head -n 6 "$INFO_FILE" >&2
+  abort "未在内核信息中检出 CONFIG_KALLSYMS=y，无法定位符号，已停止修补"
+}
 
 if ./kptools -i kernel -l 2>/dev/null | grep -q 'patched=false'; then
   echo "- 备份原厂镜像为 ori.img"
@@ -82,7 +96,8 @@ echo "- 注入 KernelPatch 核心镜像（kpimg）"
 echo "- 重新打包启动镜像"
 ./kptools repack "$BOOTIMAGE" || abort "重打包失败"
 
-if ! ./kptools -i kernel.ori -f 2>/dev/null | grep -q 'CONFIG_KALLSYMS_ALL=y'; then
+# 复用上面已落盘的内核信息，避免对 51MB 的 kernel.ori 再跑一次 -f。
+if ! grep -q 'CONFIG_KALLSYMS_ALL=y' "$INFO_FILE"; then
   echo "- 警告：内核未开启 CONFIG_KALLSYMS_ALL，可能无法正常启动"
   echo "- 请务必保留原厂 boot/init_boot 备份以便恢复"
 fi

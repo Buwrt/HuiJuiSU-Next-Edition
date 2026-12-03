@@ -66,3 +66,51 @@
 这样无论从状态卡、引导卡、快捷卡还是设置页误入，都能一键到达修补/安装页；
 旧的只读兼容检查仍可从「兼容诊断」和设置页进入，功能不丢失。
 
+## 排错：`printf: Argument list too long` → 误报「未开启 CONFIG_KALLSYMS」
+
+真机日志：
+```
+boot_patch.sh[68]: /system/bin/printf: Argument list too long
+- 内核未开启 CONFIG_KALLSYMS，KernelPatch 无法定位符号，已停止修补
+刷写失败（code=-1）
+```
+
+### 根因（三个现象，一个源头）
+
+1. **主错误**：旧脚本把 `./kptools -i kernel -f` 的输出（部分设备会 dump 完整
+   kallsyms 符号表，实测可达数百 KB ~ 数 MB）读进 shell 变量，再用
+   `printf '%s\n' "$kallsyms_out" | grep -q CONFIG_KALLSYMS=y` 把整个字符串
+   作为**单个 argv 参数**传给外部 `/system/bin/printf`。Linux 对单个 argv 参数有
+   `MAX_ARG_STRLEN`（通常 128 KiB）硬限制，超出即 `E2BIG / Argument list too long`。
+   APatch 上游用的是流式管道 `| grep`，天然规避；FolkPatch 改成变量 + printf 后
+   引入了这个缺陷，本项目初版沿用了该写法。
+2. **级联误报**：printf 失败 → 管道里 grep 收到空输入 → 返回 1 → 走
+   `abort "内核未开启 CONFIG_KALLSYMS"`。**内核其实是开启了 KALLSYMS 的**，
+   只是检查方式炸了，不是设备/内核不兼容。
+3. **刷写失败 code=-1 / 日志重复两遍**：脚本 exit 1 让 `RootExec.run` 返回 -1，
+   所以"刷写失败"是脚本中止的结果，并非真的写分区失败；日志重复是因为
+   失败文案里塞了 `result.out.take(300)`，UI 又单独 emit 了一次完整日志。
+
+### 修复
+
+- `boot_patch.sh`：`./kptools -i kernel -f > kallsyms.info 2>&1`，再
+  `grep -q CONFIG_KALLSYMS=y kallsyms.info`。全程走文件，不经过 argv；
+  保留 rc、输出大小与失败时的前 6 行摘要便于诊断。
+- `CONFIG_KALLSYMS_ALL` 检查复用同一份 `kallsyms.info`，不再对 51MB 的
+  `kernel.ori` 重跑一次 `-f`。
+- `KernelPatchBootPatcher`：`kallsyms.info` 加入清理清单；失败文案去掉
+  `out.take(300)`，消除 UI 双份日志。
+- UI：脚本输出统一以「── 脚本输出 ──」单独发一次。
+
+本地验证（模拟 820 KB / 20002 行符号表）：旧写法 `/usr/bin/printf` 报
+`Argument list too long` 且误判为"未开启"；新写法正确命中两个 config 行，
+端到端生成 `new-boot.img` 完成；符号表确实缺失时仍能正确拒绝。
+
+### 首次安装仍建议的路径
+
+「修补并安装」需要当前 shell 已有 Root。首次从无 Root 换到内核级 Root，
+请选「选择要修补的镜像」导出 `HuiJuiSU-patched-*.img`，**保留原厂 boot 备份**，
+用 fastboot 刷回后重启。若当前 Root 来自 Magisk / KernelSU，直接覆盖 boot
+会替换原方案，风险自负。
+
+

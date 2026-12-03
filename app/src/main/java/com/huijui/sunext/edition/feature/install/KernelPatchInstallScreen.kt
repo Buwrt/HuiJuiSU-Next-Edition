@@ -175,7 +175,7 @@ fun KernelPatchInstallScreen(
                                 }
                                 val result = KernelPatchBootPatcher.patch(context, key, stock, target)
                                 emit(result.message)
-                                if (result.log.isNotBlank()) emit(result.log.takeLast(1000))
+                                if (result.log.isNotBlank()) emit("── 脚本输出 ──\n" + result.log.takeLast(1500))
                                 result.patched?.let { patched ->
                                     val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
                                         ?: context.filesDir
@@ -221,7 +221,7 @@ fun KernelPatchInstallScreen(
                                 if (canFlash) {
                                     val result = KernelPatchBootPatcher.flash(context, key, path, target)
                                     emit(result.message)
-                                    if (result.log.isNotBlank()) emit(result.log.takeLast(1000))
+                                    if (result.log.isNotBlank()) emit("── 脚本输出 ──\n" + result.log.takeLast(1500))
                                 }
                             }
                         }

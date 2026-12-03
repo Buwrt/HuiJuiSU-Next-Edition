@@ -38,7 +38,8 @@ internal object KernelPatchBootPatcher {
 
     private val WORK_ARTIFACTS = listOf(
         "kernel", "kernel.ori", "kernel.unpatched", "kernel_dtb",
-        "ramdisk.cpio", "new-boot.img", "ori.img", "unpack", "verify"
+        "ramdisk.cpio", "new-boot.img", "ori.img", "unpack", "verify",
+        "kallsyms.info"
     )
 
     /** 把 assets/kp 下的工具与脚本释放到 filesDir/kp，并赋予可执行权限。 */
@@ -178,7 +179,7 @@ internal object KernelPatchBootPatcher {
         val result = RootExec.run(cmd, 180L)
         log(result.out)
         if (!result.ok) {
-            return PatchResult(false, "刷写失败（code=${result.code}）：${result.out.take(300)}", log = result.out)
+            return PatchResult(false, "刷写失败（code=${result.code}），详见下方执行日志", log = result.out)
         }
         return PatchResult(true, "已刷回 ${target.label} 分区，重启后生效", log = result.out)
     }
