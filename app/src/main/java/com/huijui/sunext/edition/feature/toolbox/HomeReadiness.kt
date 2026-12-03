@@ -53,9 +53,9 @@ internal fun assessHomeReadiness(
         // 辅助器：全部能力开放，但必须说清能力来自外部内核、名单同域
         status is HuiRootStatus.Working && health.isVerified && mode == KernelPatchMode.COMPANION ->
             guidance(
-                "辅助器模式 · 全部能力已开放",
-                "当前内核由 APatch / FolkPatch 修补。应用授权与 KPM 均可使用，但能力来自该内核、授权名单与其同域，可能受其实现限制。要成为独立 Root 管理器，请用本应用重新修补并 fastboot 刷入 boot、重启。",
-                HomeNextStep.CHECK_ROOT, "重新修补成为管理器"
+                "辅助器模式 · 尚未独立生效",
+                "当前内核由 APatch / FolkPatch 修补，授权与 KPM 全部可用但名单同域。点下方按钮进「安装」页，用「一键成为独立 Root 管理器」原地刷入本应用专属内核：自动备份、写后校验、重启后自动验收身份，不需要电脑 fastboot。",
+                HomeNextStep.CHECK_ROOT, "一键成为独立管理器"
             )
         !plan.rootCommandsReady -> guidance("尚未取得内核级 Root", "点下方按钮进入 KernelPatch 修补/安装：选原厂 boot 或 init_boot，导出后刷回重启即可获得 Root。外观备份与本地诊断无需 Root。", HomeNextStep.CHECK_ROOT, "去修补 / 安装")
         ModuleInstallBackend.forManager(plan.provider) == null -> guidance("Root 可用，后端能力需确认", "命令权限已确认；模块与其他应用授权需按实际后端能力处理。如需改为内核级 Root，请修补启动镜像。", HomeNextStep.CHECK_ROOT, "去修补 / 安装")

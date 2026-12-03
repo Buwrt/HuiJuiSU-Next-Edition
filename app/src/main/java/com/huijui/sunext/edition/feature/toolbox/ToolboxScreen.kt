@@ -622,7 +622,7 @@ private fun subtitled(status: HuiRootStatus): String = when (status) {
         HuiEngine.KERNEL_PATCH -> status.detail
         // 辅助器形态：能力全开但必须标注来源，并给出成为独立管理器的路径
         HuiEngine.KERNEL_PATCH_COMPANION ->
-            "${status.detail}\n要成为独立 Root 管理器：用本应用「修补 / 安装」重新修补并 fastboot 刷入 boot、重启"
+            "${status.detail}\n要真正独立生效：进「安装」页点「一键成为独立 Root 管理器」（自动备份 + 原地刷写 + 写后校验 + 重启验收），无需电脑 fastboot"
         HuiEngine.HUI_STALE ->
             "${status.detail} · KernelPatch 未激活或 SuperKey 不匹配；" +
                 "请在「修补 / 安装」填入刷入时用的同一 SuperKey 后点右上角刷新，" +

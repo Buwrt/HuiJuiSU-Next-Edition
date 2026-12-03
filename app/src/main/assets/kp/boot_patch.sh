@@ -115,12 +115,40 @@ fi
 # 这里显式放开，避免"修补成功但导出失败"。
 chmod 644 new-boot.img 2>/dev/null || true
 
+# 取文件前 4KB 的摘要。只比头部即可判定「是否真的写进分区」，
+# 避免整镜像读取；md5sum 为主，老 toybox 无 md5sum 时回退 cksum。
+hash_head() {
+  local h
+  h=$(dd if="$1" bs=4096 count=1 2>/dev/null | md5sum 2>/dev/null | cut -d' ' -f1)
+  [ -n "$h" ] || h=$(dd if="$1" bs=4096 count=1 2>/dev/null | cksum 2>/dev/null | cut -d' ' -f1)
+  echo "$h"
+}
+
 # ---------- 刷写或导出 ----------
 if [ "$FLASH_TO_DEVICE" = "true" ]; then
   [ -b "$BOOTIMAGE" ] || [ -c "$BOOTIMAGE" ] || abort "直接刷写需要块设备路径"
+
+  # 一键独立化必须先留原厂镜像：万一 AVB 回滚 / 刷错分区 / 新内核起不来，
+  # 用户还能用「恢复」页写回。备份失败就绝不刷写。
+  echo "- 刷前备份原厂镜像"
+  dd if="$BOOTIMAGE" of=stock-backup.img bs=4096 2>/dev/null || abort "备份原厂镜像失败，已停止刷写"
+  [ -s stock-backup.img ] || abort "原厂备份为空，已停止刷写"
+  chmod 644 stock-backup.img 2>/dev/null || true
+  echo "STOCK_BACKUP=$PWD/stock-backup.img"
+
   echo "- 刷回 $BOOTIMAGE"
-  flash_image new-boot.img "$BOOTIMAGE" || abort "刷写失败"
-  echo "- 刷写完成，重启后生效"
+  flash_image new-boot.img "$BOOTIMAGE" || abort "刷写失败，请用 stock-backup.img 恢复原厂 boot"
+
+  # 写后校验：dd 返回 0 不代表内容落盘（只读分区 / AVB / 缓存都可能骗过）。
+  # 比对分区头部与产物头部，不一致就明确报错，绝不假装成功让用户去重启。
+  echo "- 写后校验分区内容"
+  _ref=$(hash_head new-boot.img)
+  _dev=$(hash_head "$BOOTIMAGE")
+  [ -n "$_ref" ] && [ "$_ref" = "$_dev" ] || \
+    abort "写后校验失败：分区内容与产物不一致，请勿重启，立即用 stock-backup.img 恢复原厂 boot"
+  echo "- 写后校验通过（分区头部摘要一致）"
+  echo "WRITE_VERIFIED=1"
+  echo "- 刷写完成，必须重启后才会生效"
 else
   echo "- 已生成修补镜像：new-boot.img"
   echo "- 请用 fastboot flash boot new-boot.img（或对应 init_boot）刷入"

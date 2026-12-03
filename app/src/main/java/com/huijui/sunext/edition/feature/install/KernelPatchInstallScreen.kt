@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.huijui.sunext.edition.core.root.HuiRootStatus
 import com.huijui.sunext.edition.core.root.HuijuiShell
+import com.huijui.sunext.edition.core.root.IndependentInstaller
+import com.huijui.sunext.edition.core.root.IndependentPhase
 import com.huijui.sunext.edition.core.root.KernelPatchBootPatcher
 import com.huijui.sunext.edition.core.root.KernelPatchIdentity
 import com.huijui.sunext.edition.core.root.KernelPatchBackend
@@ -105,6 +107,8 @@ fun KernelPatchInstallScreen(
     var isRunning by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf(listOf("选择一种方式后点「下一步」。首次安装建议先「选择要修补的镜像」，导出后用 fastboot 刷回。")) }
     var slotSuffix by remember { mutableStateOf("") }
+    val independentState by IndependentInstaller.state.collectAsState()
+    var rebootArmed by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         slotSuffix = withContext(Dispatchers.IO) {
@@ -269,6 +273,23 @@ fun KernelPatchInstallScreen(
         }
     }
 
+    /** 一键独立化：把「导出 → fastboot → 刷入 → 重启」四步合成 App 内流程。 */
+    fun runIndependent() {
+        if (isRunning) return
+        val key = superKey.trim()
+        val err = SuperKeyVault.validate(key)
+        if (err != null) {
+            logs = (logs + "SuperKey 未就绪：$err").takeLast(60)
+            return
+        }
+        SuperKeyVault.put(context, key)
+        scope.launch {
+            isRunning = true
+            withContext(Dispatchers.IO) { IndependentInstaller.install(context, key, emit) }
+            isRunning = false
+        }
+    }
+
     HuiFrostedScaffold(
         topBar = {
             Column {
@@ -322,6 +343,97 @@ fun KernelPatchInstallScreen(
                             },
                             color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
                         )
+                    }
+                }
+
+                // ── 一键独立化：辅助器 → 独立生效的 Root 管理器 ──────────────
+                if (kpMode != KernelPatchMode.MANAGER) {
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ZakoText(
+                                "一键成为独立 Root 管理器",
+                                color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium
+                            )
+                            ZakoText(
+                                "借当前已有的 Root 原地读 boot → 注入专属密钥 → 写回 → 写后校验 → 重启。" +
+                                    "刷写前自动备份原厂镜像到 Download/HuiJuiSU，不需要电脑 fastboot。",
+                                color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
+                            )
+                            when (independentState.phase) {
+                                IndependentPhase.SUCCESS -> ZakoText(
+                                    "✔ ${independentState.detail}",
+                                    color = accent, fontSize = 12.sp, lineHeight = 17.sp
+                                )
+                                IndependentPhase.FAILED_EXTERNAL,
+                                IndependentPhase.FAILED_OFFLINE -> {
+                                    ZakoText(
+                                        "✘ ${independentState.detail}",
+                                        color = Color(0xFFFFB74D), fontSize = 12.sp, lineHeight = 17.sp
+                                    )
+                                    if (independentState.backupPath.isNotEmpty()) {
+                                        ZakoText(
+                                            "原厂备份：${independentState.backupPath}",
+                                            color = Color.White.huiTertiary, fontSize = 10.sp
+                                        )
+                                    }
+                                    TextButton(onClick = { IndependentInstaller.dismiss(context) }) {
+                                        ZakoText("知道了，重新尝试", color = accent, fontSize = 12.sp)
+                                    }
+                                }
+                                IndependentPhase.PENDING_REBOOT -> {
+                                    ZakoText(
+                                        "镜像已刷入并通过写后校验，等待重启验收",
+                                        color = Color(0xFF00E5FF), fontSize = 12.sp
+                                    )
+                                    if (!rebootArmed) {
+                                        OutlinedButton(
+                                            onClick = { rebootArmed = true },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            ZakoText("立即重启", color = Color(0xFF00E5FF), fontSize = 13.sp)
+                                        }
+                                    } else {
+                                        ZakoText(
+                                            "确认重启？会立即断开当前会话；请确认原厂备份已能取到。",
+                                            color = Color(0xFFFFB74D), fontSize = 11.sp
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = {
+                                                rebootArmed = false
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        IndependentInstaller.reboot(emit)
+                                                    }
+                                                }
+                                            }) {
+                                                ZakoText("确认重启", color = Color.White, fontSize = 12.sp)
+                                            }
+                                            TextButton(onClick = { rebootArmed = false }) {
+                                                ZakoText("取消", color = Color.White.huiTertiary, fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                                IndependentPhase.IDLE -> {
+                                    Button(
+                                        onClick = { runIndependent() },
+                                        enabled = !isRunning && rooted,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        ZakoText(
+                                            if (isRunning) "正在执行…" else "开始独立化（自动备份 + 刷写 + 校验）",
+                                            color = Color.White, fontSize = 13.sp
+                                        )
+                                    }
+                                    if (!rooted) {
+                                        ZakoText(
+                                            "当前无 Root：App 不能写 boot 分区。请用「选择要修补的镜像」导出后由电脑 fastboot 刷入。",
+                                            color = Color(0xFFFFB74D), fontSize = 11.sp, lineHeight = 16.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 

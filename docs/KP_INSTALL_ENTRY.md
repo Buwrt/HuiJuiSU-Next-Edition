@@ -582,3 +582,92 @@ UI 只会含糊说「外部内核」，用户分不清自己是管理器还是�
 上游仍是 `bmax121/APatch`（不是 KernelSU 下游）；`kpimg` / `boot_patch.sh` /
 SuperCall 协议 / 自签密钥 / debug+release 双包 / v1.0.0 资产全部不动。
 这一轮是**身份与标注层**改造，不重刷内核、不影响已刷入的镜像。
+
+## 从辅助器升级为「独立生效的 Root 管理器」
+
+### 物理边界（必须先说清）
+
+App 改代码**不能凭空让内核变成自己的**。一台设备只有一个 boot 分区、
+一个 KernelPatch 内核、一份 SuperKey。独立生效的唯一条件是：
+
+> 带本应用专属密钥的修补镜像真的写进 boot 分区，并且重启后
+> `resolveKey()` 命中 `hj1.*` 派生值（`KernelPatchMode.MANAGER`）。
+
+所以这一轮做的不是改状态机文案，而是把原来需要
+**导出 → 电脑 fastboot → 刷入 → 重启** 的四步，做成 App 内一键闭环，
+并在重启后用真实内核身份验收，绝不靠缓存伪装成功。
+
+### 为什么辅助器必须保留全部能力
+
+升级流程要「借当前外部内核给的 Root」去写 boot 分区：
+
+```
+RootExec.ensureRoot()
+  → KernelPatchBackend.escalateInProcess()（当前是外部内核，主密钥回退命中）
+  → root shell 能 dd 写 /dev/block/by-name/boot*
+```
+
+如果按早先设想把外部内核下的能力禁掉，这条升级路径就断了。
+上一轮「双模式 / 外部内核全部能力开放但全程标注」是这一轮的前提。
+
+### 一键流程（IndependentInstaller.install）
+
+| 步 | 动作 | 防呆 |
+| --- | --- | --- |
+| 0 | 校验 SuperKey、确认当前有 Root | 无 Root 时明确告知：App 写不了 boot，必须走 fastboot 路径 |
+| 1 | `resolveBootTarget()` 定位 boot / init_boot 块设备 | 定位不到直接停 |
+| 2 | 脚本 `dd` 备份原厂镜像为 `stock-backup.img` | 备份失败 / 为空 → **abort，绝不刷写** |
+| 3 | 注入 `hj1.*` 专属派生密钥 + `kpimg`，`dd` 写回分区 | `flash_image` 内有 `blockdev --setrw` / 尺寸检查 / `conv=notrunc,fsync` |
+| 4 | 写后校验：比对分区头部 4KB 与产物摘要（`md5sum`，回退 `cksum`） | 不一致 → **abort 并要求立即恢复备份**，不假装成功 |
+| 5 | `WRITE_VERIFIED=1` + `STOCK_BACKUP=` 回传给 Kotlin | Kotlin 双保险：无该标记即判失败 |
+| 6 | 备份导出到 `Download/HuiJuiSU/`、落 `pending` 标记 | 用户随时能救砖 |
+| 7 | 引导重启（**不自动重启**，UI 二次确认） | 避免误触 |
+| 8 | 下次进程启动 `reconcileOnBoot()` 读真实身份 | 见下 |
+
+### 重启后验收（IndependentInstaller.reconcileOnBoot）
+
+`HuiApp.onCreate` 里先 `SuperKeyVault.attach(this)`（否则反射兜底被隐藏 API
+策略拦截会把 MANAGER 误判成 OFFLINE），再异步读 `pending`：
+
+| 重启后真实形态 | 判定 | UI |
+| --- | --- | --- |
+| `MANAGER`（命中 `hj1.*`） | **独立化成功** | 绿色 ✔ 「APatch / FolkPatch 无法接管」 |
+| `COMPANION`（仍命中主密钥） | 未生效 | 琥珀 ✘ 说明可能未真正重启 / 刷错分区 / AVB 回滚，提示用备份恢复后重试 |
+| `OFFLINE` | 新内核未起来 | 琥珀 ✘ 提示恢复 boot |
+
+**只有第一行才算独立生效。** 判定依据是 `KernelPatchBackend.currentMode()`，
+与用户"我以为刷好了"无关。
+
+### 代码改动
+
+| 文件 | 改动 |
+| --- | --- |
+| `IndependentInstaller.kt`（新） | `install()` 主流程、`reconcileOnBoot()` 验收、`reboot()`、备份导出、`IndependentState` 状态流 |
+| `boot_patch.sh` | flash 分支新增刷前备份、`hash_head()` 写后摘要校验、`STOCK_BACKUP=` / `WRITE_VERIFIED=1` 标记 |
+| `KernelPatchBootPatcher.kt` | `PatchResult` 增 `backup` / `writeVerified`；`flash()` 解析校验标记、复制备份到 cacheDir；备份纳入清理清单 |
+| `HuiApp.kt` | onCreate 挂载 SuperKeyVault + 异步调用 `reconcileOnBoot` |
+| `KernelPatchInstallScreen.kt` | 「一键成为独立 Root 管理器」卡：执行、日志、成功/失败结果、二次确认重启、无 Root 提示 |
+| `HomeReadiness.kt` / `ToolboxScreen.kt` | 辅助器引导与副标题改指向一键独立化，不再让用户去找 fastboot |
+
+### 不变的部分
+
+上游仍是 `bmax121/APatch`；`kpimg` / `kptools` 仍由 CI 从 KernelPatch 0.13.9
+官方 Release 拉取；JNI SuperCall、专属派生密钥、双模式、自签密钥、
+debug+release 双包、v1.0.0 资产全部不动。这一轮是**落地闭环**，
+不重编内核补丁、不改变密钥隔离算法。
+
+### 验收步骤（真机）
+
+1. 装最新 v1.0.0 包（debug / release 签名不同，不能互盖）
+2. 当前 FolkPatch 内核 → 首页显示「工作中 · 辅助器」，引导卡按钮为「一键成为独立管理器」
+3. 进「安装」页 → 填 SuperKey → 点「开始独立化」
+   日志应依次出现：目标分区 / 刷前备份 / 写后校验通过 / `STOCK_BACKUP=` / 原厂 boot 已备份 / ✔ 已写入并通过校验
+4. 确认 `Download/HuiJuiSU/` 里能取到原厂备份 → 点「立即重启」→「确认重启」
+5. 重启后打开 App：首页应变为绿色 **「工作中 · Root 管理器」**，安装页显示 ✔ 独立化成功
+6. 再用 APatch / FolkPatch 打开，SuperCall 认证不通过（读不到这份内核的名单）
+7. 拨授权开关写入并回读一致、加载一个 `.kpm` 成功
+
+⚠️ 若第 5 步仍是「辅助器」，说明刷写未生效（AVB 回滚 / 刷错分区 / 未真正重启），
+按提示用原厂备份恢复，不要反复刷。刷机前务必确认备份可取。
+本项目此前所有修补日志只证明**镜像生成成功**，不证明重启后内核在线；
+这一轮的重启验收就是为了补上这个缺口。

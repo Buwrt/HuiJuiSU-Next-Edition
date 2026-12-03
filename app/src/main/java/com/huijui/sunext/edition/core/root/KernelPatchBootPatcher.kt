@@ -29,7 +29,11 @@ internal object KernelPatchBootPatcher {
         val ok: Boolean,
         val message: String,
         val patched: File? = null,
-        val log: String = ""
+        val log: String = "",
+        /** 一键独立化时导出的原厂镜像备份，供刷失败 / 无法启动时恢复。 */
+        val backup: File? = null,
+        /** 分区头部与产物校验一致，确认镜像真的落盘。 */
+        val writeVerified: Boolean = false
     )
 
     private val ASSETS = listOf(
@@ -40,7 +44,7 @@ internal object KernelPatchBootPatcher {
     private val WORK_ARTIFACTS = listOf(
         "kernel", "kernel.ori", "kernel.unpatched", "kernel_dtb",
         "ramdisk.cpio", "new-boot.img", "ori.img", "unpack", "verify",
-        "kallsyms.info"
+        "kallsyms.info", "stock-backup.img"
     )
 
     /**
@@ -237,10 +241,33 @@ internal object KernelPatchBootPatcher {
             "'$superKey' '$blockDev' true"
         val result = RootExec.run(cmd, 180L)
         log(result.out)
-        if (!result.ok) {
-            return PatchResult(false, "刷写失败（code=${result.code}），详见下方执行日志", log = result.out)
+        // 脚本会在 flash 分支做「刷前备份 + 写后头部摘要校验」，只有
+        // WRITE_VERIFIED=1 才算真的写进分区。dd 返回 0 但内容没落盘
+        // （只读分区 / AVB 回滚 / 缓存）时会明确 abort，不能当成成功。
+        val verified = result.out.contains("WRITE_VERIFIED=1")
+        if (!result.ok || !verified) {
+            val why = if (result.ok) "脚本未通过写后校验，可能刷错分区或分区只读" else "退出码 ${result.code}"
+            return PatchResult(
+                false,
+                "刷写未确认生效（$why），请勿重启；用日志里的 STOCK_BACKUP 恢复原厂 boot",
+                log = result.out
+            )
         }
-        return PatchResult(true, "已刷回 ${target.label} 分区，重启后生效", log = result.out)
+        val backup = runCatching {
+            val src = File(dir, "stock-backup.img")
+            if (!src.isFile || src.length() == 0L) return@runCatching null
+            val out = File(context.cacheDir, "HuiJuiSU-stock-backup-${target.label}.img")
+            src.inputStream().use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+            out.setReadable(true, false)
+            out.takeIf { it.isFile && it.length() > 0L }
+        }.getOrNull()
+        return PatchResult(
+            ok = true,
+            message = "已刷回 ${target.label} 分区并通过写后校验；必须重启后才会生效",
+            log = result.out,
+            backup = backup,
+            writeVerified = true
+        )
     }
 
     /** 定位当前启动分区，返回 "路径|boot|init_boot" 或 null。 */
