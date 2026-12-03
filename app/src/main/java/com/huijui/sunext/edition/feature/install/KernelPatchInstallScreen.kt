@@ -35,6 +35,8 @@ import com.huijui.sunext.edition.core.root.HuiRootStatus
 import com.huijui.sunext.edition.core.root.HuijuiShell
 import com.huijui.sunext.edition.core.root.KernelPatchBootPatcher
 import com.huijui.sunext.edition.core.root.KernelPatchIdentity
+import com.huijui.sunext.edition.core.root.KernelPatchBackend
+import com.huijui.sunext.edition.core.root.KernelPatchMode
 import com.huijui.sunext.edition.core.root.RootStatusRepository
 import com.huijui.sunext.edition.core.root.SuperKeyVault
 import com.huijui.sunext.edition.core.ui.component.GlassCard
@@ -82,6 +84,7 @@ fun KernelPatchInstallScreen(
     val accent = AppSettings.accentColor.color
     val status by RootStatusRepository.status.collectAsState()
     val rooted = status is HuiRootStatus.Working
+    val kpMode = KernelPatchBackend.currentMode()
 
     var selected by remember { mutableStateOf<KpMode?>(null) }
     var bootUri by remember { mutableStateOf<Uri?>(null) }
@@ -295,6 +298,33 @@ fun KernelPatchInstallScreen(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(HuiSpace.m)
             ) {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        ZakoText(
+                            "当前运行形态：${kpMode.label}",
+                            color = when (kpMode) {
+                                KernelPatchMode.MANAGER -> accent
+                                KernelPatchMode.COMPANION -> Color(0xFF00E5FF)
+                                KernelPatchMode.OFFLINE -> Color(0xFFFFB74D)
+                            },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        ZakoText(
+                            when (kpMode) {
+                                KernelPatchMode.MANAGER ->
+                                    "已是独立 Root 管理器。重新修补会生成新的专属密钥（hj1.*），刷入并重启后仍由本应用独占内核级 Root。"
+                                KernelPatchMode.COMPANION ->
+                                    "当前是辅助器：内核由 APatch / FolkPatch 修补，授权与 KPM 虽全部可用但名单同域、受其限制。" +
+                                        "用本应用重新修补并刷入 boot、重启，即可成为真正的独立 Root 管理器。"
+                                KernelPatchMode.OFFLINE ->
+                                    "SuperCall 未认证。修补并 fastboot 刷入 boot、重启后，本应用即为独立 Root 管理器。"
+                            },
+                            color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
+                        )
+                    }
+                }
+
                 if (!rooted) {
                     GlassCard(Modifier.fillMaxWidth()) {
                         ZakoText(

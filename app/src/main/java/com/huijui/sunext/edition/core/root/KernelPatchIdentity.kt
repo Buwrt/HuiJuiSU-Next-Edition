@@ -38,10 +38,13 @@ object KernelPatchIdentity {
     fun isDerived(key: String?): Boolean =
         key != null && key.startsWith(PREFIX) && key.length == PREFIX.length + DIGEST_LEN
 
-    /** 供 UI 展示：当前认证用的是本应用专属内核，还是外部管理器的内核。 */
-    fun describe(key: String?): String = when {
-        key == null -> "SuperCall 未认证"
-        isDerived(key) -> "本应用专属内核 · 密钥已隔离"
-        else -> "外部 KernelPatch 内核 · 与 APatch / FolkPatch 共用同一份授权名单"
+    /** 供 UI 展示的短身份标签，统一取自 [KernelPatchMode]。 */
+    fun describe(key: String?): String = modeOf(key).short
+
+    /** 由命中的密钥反推运行形态；UI 优先用 KernelPatchBackend.currentMode()。 */
+    fun modeOf(key: String?): KernelPatchMode = when {
+        key == null -> KernelPatchMode.OFFLINE
+        isDerived(key) -> KernelPatchMode.MANAGER
+        else -> KernelPatchMode.COMPANION
     }
 }

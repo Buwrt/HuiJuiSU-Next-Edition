@@ -19,7 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.huijui.sunext.edition.core.root.KernelPatchBackend
-import com.huijui.sunext.edition.core.root.KernelPatchIdentity
+import com.huijui.sunext.edition.core.root.KernelPatchMode
 import com.huijui.sunext.edition.core.ui.component.GlassCard
 import com.huijui.sunext.edition.core.ui.component.HuiFrostedScaffold
 import com.huijui.sunext.edition.core.ui.design.HuiSpace
@@ -118,12 +118,21 @@ fun KpmScreen(onBack: () -> Unit, onOpenKpInstall: () -> Unit) {
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ZakoText("内核通道", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    val ready = KernelPatchBackend.isReady()
+                    val mode = KernelPatchBackend.currentMode()
                     ZakoText(
-                        if (ready) "SuperCall 已认证 · ${KernelPatchIdentity.describe(KernelPatchBackend.resolveKey())}"
-                        else "SuperCall 未认证 · KPM 加载/卸载不可用",
-                        color = if (ready) accent else Color(0xFFFFB74D),
+                        if (mode.isActive) "${mode.label} · SuperCall 已认证 · KPM 加载 / 卸载 / control 全部可用"
+                        else "未认证 · SuperCall 离线，KPM 加载 / 卸载不可用",
+                        color = when (mode) {
+                            KernelPatchMode.MANAGER -> accent
+                            KernelPatchMode.COMPANION -> Color(0xFF00E5FF)
+                            KernelPatchMode.OFFLINE -> Color(0xFFFFB74D)
+                        },
                         fontSize = 12.sp
+                    )
+                    // 全程标注：辅助器模式下能力来自外部内核，不能让用户误以为是自己的内核
+                    ZakoText(
+                        mode.banner,
+                        color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
                     )
                     ZakoText(
                         "KPM 是内核补丁模块，直接加载到内核空间；与「模块」tab 里的系统模块不是一回事。" +

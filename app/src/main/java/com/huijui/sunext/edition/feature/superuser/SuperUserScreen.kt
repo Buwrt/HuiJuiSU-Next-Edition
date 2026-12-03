@@ -86,6 +86,7 @@ fun SuperUserScreen(onOpenKpInstall: () -> Unit = {}) {
     val policyState = observedPolicyState.forVerifiedRoot(rootStatus, rootHealth)
     val policyKnown = policyState is RootPolicyState.Confirmed
     val grantedSet = policyState.confirmedPackages
+    val kpMode = com.huijui.sunext.edition.core.root.KernelPatchBackend.currentMode()
 
     var query by rememberSaveable { mutableStateOf("") }
     var onlyGranted by rememberSaveable { mutableStateOf(false) }
@@ -137,6 +138,14 @@ fun SuperUserScreen(onOpenKpInstall: () -> Unit = {}) {
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace
                     )
+                    if (kpMode.isActive) {
+                        ZakoText(
+                            "${kpMode.label} · ${kpMode.short}",
+                            color = if (kpMode == com.huijui.sunext.edition.core.root.KernelPatchMode.MANAGER)
+                                accent else Color(0xFF00E5FF),
+                            fontSize = 10.sp
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier

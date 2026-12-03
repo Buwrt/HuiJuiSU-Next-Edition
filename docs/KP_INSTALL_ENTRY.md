@@ -524,3 +524,61 @@ APatch / FolkPatch 无法认证这份镜像。
   之类的诊断，并且有「去修补 / 安装」按钮；按提示重新修补刷入即可
 
 刷机前务必保留原厂 boot 备份。
+
+## 双模式：Root 管理器 / 辅助器
+
+### 诉求
+
+「把软件改为真正的 Root 管理器、辅助器」。确认口径后按**管理器＋辅助器双模式**实现，
+且**外部内核下全部能力开放但全程标注**。
+
+### 为什么必须分形态
+
+一台设备同一时刻只有一个 boot 分区、一个 KernelPatch 内核、一份 SuperKey。
+所以「本应用是不是真正的 Root 管理器」不取决于装了哪个 App，而取决于
+**当前跑的是谁修补的内核**。这个事实此前散落在 `resolveKey()` 的回退逻辑里，
+UI 只会含糊说「外部内核」，用户分不清自己是管理器还是借了别人的内核。
+
+本轮把形态提为一等状态 `KernelPatchMode`（新建）：
+
+| 形态 | 判定 | 身份 | 能力 |
+| --- | --- | --- | --- |
+| `MANAGER` | `resolveKey()` 命中 `hj1.*` 派生值 | 真正的 **Root 管理器** | Root / 应用授权 / KPM 全部由本应用自己的内核提供；APatch / FolkPatch 认证不过这份镜像 |
+| `COMPANION` | 派生失败、主密钥回退命中 | **辅助器** | 全部能力开放（读写 su allow list、加载/卸载/control KPM），但来自外部内核、名单与 APatch / FolkPatch 同域、可能受其限制 |
+| `OFFLINE` | SuperCall 未认证 | 未认证 | 内核能力不可用，引导修补刷入 |
+
+判定唯一入口 `KernelPatchBackend.currentMode()`，**与设备上装了哪个管理器 App 无关**。
+
+### 链路改动
+
+| 文件 | 改动 |
+| --- | --- |
+| `KernelPatchMode.kt`（新） | 枚举 `MANAGER / COMPANION / OFFLINE`，带 `label` / `short` / `banner` 三档文案 |
+| `KernelPatchBackend.kt` | `currentMode()`；`isManagedKernel()` 委托给 `isManager`；`diagnostic()` 输出形态标签 |
+| `KernelPatchIdentity.kt` | `modeOf(key)` + `describe()` 统一取形态短标签 |
+| `RootEngineVerifier.kt` | `EngineStatus` 带 `kernelPatchMode`，`checkStatus()` 回填 |
+| `RootStatusRepository.kt` | `HuiEngine` 新增 `KERNEL_PATCH_COMPANION`；`classifyEngine` 按形态分流；`describe` 两形态各自身份与同域提示 |
+| `RootMigrationPlan.kt` | 原生通道覆盖辅助器；检查报告按形态措辞 |
+| `RootPolicyState.kt` | 授权详情按管理器 / 辅助器标注，辅助器明确「全部能力已开放但同域」 |
+| `HuijuiDeviceBridge.kt` | 失败提示与 `unsupportedReason` 统一到「管理器 / 辅助器」措辞 |
+| `HomeReadiness.kt` | 首页引导卡按形态分流：`Root 管理器已就绪`（跳 KPM）/ `辅助器模式 · 全部能力已开放`（跳重新修补）；`policyLabel` 带形态前缀；新增 `HomeNextStep.KPM` |
+| `ToolboxScreen.kt` | 状态卡标题 `工作中 · Root 管理器` / `工作中 · 辅助器`；色分绿 / 青；辅助器副标题给出「重新修补刷入成为独立管理器」路径 |
+| `KpmScreen.kt` | 内核通道卡显示形态标签 + `banner`，COMPANION 用青色；按钮**不禁用**（全部能力开放） |
+| `SuperUserScreen.kt` | 头部显示 `${label} · ${short}` 身份行 |
+| `KernelPatchInstallScreen.kt` | 顶部「当前运行形态」卡，按三形态给出成为独立管理器的明确路径 |
+| `HuiStrings.kt` | 新标题 / 身份词补繁中、英文映射 |
+
+### 关键：不偷偷降级、也不偷偷升级
+
+- 辅助器形态下**不禁用任何能力**（用户要求），但首页、超级用户页、KPM 页、安装页
+  都会写明「辅助器 / 外部内核 / 名单同域 / 受该内核限制」，绝不伪装成专属内核。
+- 管理器形态下明确写出「专属密钥已隔离、APatch / FolkPatch 无法认证」。
+- 从辅助器升级为管理器的路径唯一且明确：
+  **「修补 / 安装」→ 选择要修补的镜像 → 导出 → `fastboot flash boot` → 重启**。
+  重启后 `resolveKey()` 命中 `hj1.*`，状态自动变为 `MANAGER`，无需用户手动切换开关。
+
+### 不变的部分
+
+上游仍是 `bmax121/APatch`（不是 KernelSU 下游）；`kpimg` / `boot_patch.sh` /
+SuperCall 协议 / 自签密钥 / debug+release 双包 / v1.0.0 资产全部不动。
+这一轮是**身份与标注层**改造，不重刷内核、不影响已刷入的镜像。

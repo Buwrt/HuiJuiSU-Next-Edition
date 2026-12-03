@@ -227,6 +227,7 @@ fun ToolboxScreen(
                                 HomeNextStep.CHECK_ROOT -> onNavigateToKpInstall()
                                 HomeNextStep.MODULES -> onNavigateToModule()
                                 HomeNextStep.DIAGNOSTICS -> onNavigateToDiagnostics()
+                                HomeNextStep.KPM -> onNavigateToKpm()
                             }
                         }) { ZakoText(readiness.nextLabel, color = accent) }
                     }
@@ -582,7 +583,8 @@ private fun statusColor(status: HuiRootStatus): Color = when (status) {
     HuiRootStatus.NotRooted -> Color(0xFFEF4444)
     is HuiRootStatus.Locked -> Color(0xFFFFC107)
     is HuiRootStatus.Working -> when (status.engine) {
-        HuiEngine.KERNEL_PATCH -> Color(0xFF81C784)  // 内核级：绿（与 FolkPatch「工作中」一致）
+        HuiEngine.KERNEL_PATCH -> Color(0xFF81C784)             // 完整管理器：绿
+        HuiEngine.KERNEL_PATCH_COMPANION -> Color(0xFF00E5FF)   // 辅助器：青，明确区别于管理器
         HuiEngine.HUI_NATIVE -> Color(0xFF81C784)   // 纯血：绿
         HuiEngine.HUI_ALONGSIDE -> Color(0xFF00E5FF) // 叠加：青
         HuiEngine.HUI_STALE -> Color(0xFFFFC107)     // 残留：琥珀
@@ -595,7 +597,8 @@ private fun statusTitle(status: HuiRootStatus): String = when (status) {
     HuiRootStatus.NotRooted -> "未取得 Root"
     is HuiRootStatus.Locked -> "已锁定"
     is HuiRootStatus.Working -> when (status.engine) {
-        HuiEngine.KERNEL_PATCH -> "工作中 (KernelPatch)"
+        HuiEngine.KERNEL_PATCH -> "工作中 · Root 管理器"
+        HuiEngine.KERNEL_PATCH_COMPANION -> "工作中 · 辅助器"
         HuiEngine.HUI_NATIVE -> "工作中 (HUI)"
         HuiEngine.HUI_ALONGSIDE -> "工作中 (HUI · ${managerLabel(status.manager)})"
         HuiEngine.HUI_STALE -> "引擎未响应"
@@ -615,8 +618,11 @@ private fun subtitled(status: HuiRootStatus): String = when (status) {
     HuiRootStatus.NotRooted -> "点此修补 boot / init_boot，刷回后即可取得内核级 Root"
     is HuiRootStatus.Locked -> "作弊哨兵已触发 · ${EnvironmentPurge.remainingLockText()}"
     is HuiRootStatus.Working -> when (status.engine) {
-        // 内核级形态：直接展示版本 / SuperCall / KPM 详情，和 FolkPatch 的「工作中」对应
+        // 管理器形态：展示版本 / SuperCall / KPM 详情
         HuiEngine.KERNEL_PATCH -> status.detail
+        // 辅助器形态：能力全开但必须标注来源，并给出成为独立管理器的路径
+        HuiEngine.KERNEL_PATCH_COMPANION ->
+            "${status.detail}\n要成为独立 Root 管理器：用本应用「修补 / 安装」重新修补并 fastboot 刷入 boot、重启"
         HuiEngine.HUI_STALE ->
             "${status.detail} · KernelPatch 未激活或 SuperKey 不匹配；" +
                 "请在「修补 / 安装」填入刷入时用的同一 SuperKey 后点右上角刷新，" +

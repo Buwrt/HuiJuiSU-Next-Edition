@@ -18,9 +18,11 @@ data class RootMigrationPlan(
         policyAdapterAvailable -> "已接入 Magisk 策略接口；每次修改仍需执行成功并回读校验。"
         nativeCommandChannel ->
             "KernelPatch SuperCall 授权接口已接入：可读写内核 su allow list，每次修改都会回读校验。" +
-                if (KernelPatchBackend.isReady() && !KernelPatchBackend.isManagedKernel())
-                    " 当前为外部内核（与 APatch / FolkPatch 同域），请注意隔离。"
-                else ""
+                when (KernelPatchBackend.currentMode()) {
+                    KernelPatchMode.MANAGER -> " 当前为 Root 管理器模式（专属隔离内核）。"
+                    KernelPatchMode.COMPANION -> " 当前为辅助器模式（外部内核）：全部能力仍开放，但名单与 APatch / FolkPatch 同域。"
+                    KernelPatchMode.OFFLINE -> " 内核通道未认证。"
+                }
         else -> "应用授权仍由原管理器处理；本应用不会把本地名单当成授权成功。"
     }
 
@@ -49,7 +51,8 @@ data class RootMigrationPlan(
                 provider = provider,
                 policyAdapterAvailable = working != null && HuijuiDeviceBridge.supportsPolicyManagement(provider),
                 nativeCommandChannel = working?.engine in setOf(
-                    HuiEngine.KERNEL_PATCH, HuiEngine.HUI_NATIVE, HuiEngine.HUI_ALONGSIDE
+                    HuiEngine.KERNEL_PATCH, HuiEngine.KERNEL_PATCH_COMPANION,
+                    HuiEngine.HUI_NATIVE, HuiEngine.HUI_ALONGSIDE
                 )
             )
         }

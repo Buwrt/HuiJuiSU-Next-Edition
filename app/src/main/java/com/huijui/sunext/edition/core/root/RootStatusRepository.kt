@@ -25,11 +25,14 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   · 只有 HUI 的安装目录残留、引擎根本没起来，detector 仍可能返回 HUIJUI
  *     → 标题写成「工作中 (HUI)」，骗了用户。
  *
- * 现在分成四个互斥形态：
+ * 现在分成互斥形态；KernelPatch 部分再按 [KernelPatchMode] 区分「管理器」与「辅助器」。
  */
 enum class HuiEngine {
-    /** 内核级：KernelPatch SuperCall 认证通过（刷入修补 boot 并重启后的正常形态）。 */
+    /** 完整 Root 管理器：本应用专属内核（hj1.* 派生密钥）在线。 */
     KERNEL_PATCH,
+
+    /** 辅助器：外部 KernelPatch 内核在线，全部能力开放但全程标注。 */
+    KERNEL_PATCH_COMPANION,
 
     /** 纯血：HUI socket 有响应，且没有别的管理器插一脚。 */
     HUI_NATIVE,
@@ -213,9 +216,10 @@ object RootStatusRepository {
             RootManager.HUIJUI, RootManager.HUIJUI_ULTRA, RootManager.UNKNOWN, RootManager.NONE
         )
         return when {
-            // SuperCall 认证通过 = 本管理器自己的内核引擎在线，优先级最高，
-            // 不再被旧的「HUI helper 未响应」逻辑误判成残留。
-            engine.kernelPatchActive -> HuiEngine.KERNEL_PATCH
+            // SuperCall 认证通过优先级最高，但必须区分「自己的内核」与
+            // 「外部内核」：前者是完整 Root 管理器，后者只是辅助器形态。
+            engine.kernelPatchActive -> if (engine.kernelPatchMode.isManager)
+                HuiEngine.KERNEL_PATCH else HuiEngine.KERNEL_PATCH_COMPANION
             engine.huiRootVerified ->
                 if (foreign) HuiEngine.HUI_ALONGSIDE else HuiEngine.HUI_NATIVE
             engine.huiSocketUp || manager == RootManager.HUIJUI || manager == RootManager.HUIJUI_ULTRA ->
@@ -229,13 +233,16 @@ object RootStatusRepository {
         manager: RootManager,
         engine: RootEngineVerifier.EngineStatus
     ): String = when (kind) {
-        HuiEngine.KERNEL_PATCH -> buildString {
-            append("KernelPatch 内核在线 · 补丁 0.13.9 · SuperCall 认证通过")
+        HuiEngine.KERNEL_PATCH, HuiEngine.KERNEL_PATCH_COMPANION -> buildString {
+            val mode = engine.kernelPatchMode
+            append(mode.label).append(" · KernelPatch 内核在线 · 补丁 0.13.9 · SuperCall 认证通过")
             // sc_kp_ver 返回内核补丁版本码（FolkPatch 首页「版本: xxxxx」同款）
             val v = engine.kernelPatchVersion
             if (v > 0) append(" · 版本码 $v")
-            append(" · KPM 就绪 · ")
-            append(KernelPatchIdentity.describe(KernelPatchBackend.resolveKey()))
+            append(" · KPM 就绪 · ").append(mode.short)
+            if (mode == KernelPatchMode.COMPANION) {
+                append(" · 授权名单与 APatch / FolkPatch 同域，能力受该内核限制")
+            }
         }
         HuiEngine.HUI_NATIVE -> "HUI 模式 · 原生 Root 授权已确认"
         HuiEngine.HUI_ALONGSIDE -> "HUI 模式 · 同时检测到 ${manager.displayName}"

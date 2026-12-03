@@ -11,16 +11,17 @@ sealed interface RootPolicyState {
     val canManage: Boolean get() = this is Confirmed
     val detail: String get() = when (this) {
         Loading -> "正在核验底层授权，旧名单暂不显示。"
-        is Confirmed -> if (manager in setOf(RootManager.HUIJUI, RootManager.HUIJUI_ULTRA)) {
-            if (KernelPatchBackend.isManagedKernel()) {
-                "已从本应用专属 KernelPatch 内核（SuperCall）回读授权名单；此镜像密钥已隔离，" +
-                    "APatch / FolkPatch 无法认证，修改后会再次回读校验。"
-            } else {
-                "已从 KernelPatch 内核（SuperCall）回读授权名单；当前为外部管理器修补的内核，" +
-                    "名单与 APatch / FolkPatch 同域。若要隔离，请用本应用重新修补并刷入 boot。"
-            }
-        } else {
-            "已从 ${manager.displayName} 回读授权列表；修改后会再次校验。"
+        is Confirmed -> when (KernelPatchBackend.currentMode()) {
+            KernelPatchMode.MANAGER ->
+                "Root 管理器模式 · 已从本应用专属内核（SuperCall）回读授权名单；" +
+                    "密钥已隔离，APatch / FolkPatch 无法认证这份镜像，修改后会再次回读校验。"
+            KernelPatchMode.COMPANION ->
+                "辅助器模式 · 已从外部 KernelPatch 内核（SuperCall）回读授权名单；" +
+                    "授权与 KPM 全部能力已开放，但名单与 APatch / FolkPatch 同域、能力受该内核限制。" +
+                    "要成为独立管理器，请用本应用重新修补并刷入 boot。"
+            // OFFLINE 时可能是 Magisk 等其它后端，沿用原描述
+            KernelPatchMode.OFFLINE ->
+                "已从 ${manager.displayName} 回读授权列表；修改后会再次校验。"
         }
         is Unsupported -> reason
         is Failed -> reason

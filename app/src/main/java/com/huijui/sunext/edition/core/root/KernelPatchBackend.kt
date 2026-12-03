@@ -34,8 +34,19 @@ internal object KernelPatchBackend {
         return candidates.firstOrNull { KernelPatchNatives.ready(it) }
     }
 
-    /** 当前生效的密钥是否属于本应用专属内核。null = 未认证。 */
-    fun isManagedKernel(): Boolean = KernelPatchIdentity.isDerived(resolveKey())
+    /**
+     * 当前运行形态：完整 Root 管理器 / 辅助器 / 未认证。
+     * 这是全项目唯一的身份判定入口，UI 文案与状态机都必须读它，
+     * 不允许各自靠「检测到哪个管理器 App」去猜。
+     */
+    fun currentMode(): KernelPatchMode {
+        val key = resolveKey() ?: return KernelPatchMode.OFFLINE
+        return if (KernelPatchIdentity.isDerived(key)) KernelPatchMode.MANAGER
+        else KernelPatchMode.COMPANION
+    }
+
+    /** 兼容旧调用：是否为专属内核（完整管理器形态）。 */
+    fun isManagedKernel(): Boolean = currentMode().isManager
 
     /** 内核通道是否在线：库已加载 + 密钥有效 + SuperCall HELLO 回显正确。 */
     fun isReady(): Boolean = resolveKey() != null
@@ -91,11 +102,11 @@ internal object KernelPatchBackend {
      */
     fun diagnostic(): String {
         val key = resolveKey() ?: return "SuperCall 未认证（SuperKey 未配置或不匹配）"
-        val domain = if (KernelPatchIdentity.isDerived(key)) "本应用专属内核" else "外部修补内核"
+        val mode = currentMode()
         val ver = KernelPatchNatives.version(key)
         val su = escalateForWrite(key)
         val uids = KernelPatchNatives.suUids(key)
-        return "$domain · 版本 $ver · 提权 rc=$su · 白名单 ${uids.size} 项"
+        return "${mode.label}（${mode.short}） · 版本 $ver · 提权 rc=$su · 白名单 ${uids.size} 项"
     }
 
     fun grant(uid: Int, toUid: Int = 0, scontext: String = SCONTEXT): Long {

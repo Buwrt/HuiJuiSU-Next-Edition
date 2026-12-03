@@ -17,9 +17,11 @@ object RootEngineVerifier {
         val kernelVersion: Long = 0,
         val rootInProcess: Boolean = false,
         val huiRootVerified: Boolean = false,
-        /** KernelPatch 内核通道：SuperKey 认证通过即视为本管理器的原生引擎。 */
+        /** KernelPatch 内核通道：SuperKey 认证通过即在线。 */
         val kernelPatchActive: Boolean = false,
         val kernelPatchVersion: Long = 0,
+        /** 完整管理器 / 辅助器 / 未认证，见 [KernelPatchMode]。 */
+        val kernelPatchMode: KernelPatchMode = KernelPatchMode.OFFLINE,
         /** Incomplete output and expired deadlines do not establish that Root was revoked. */
         val observationComplete: Boolean = true
     )
@@ -39,9 +41,14 @@ object RootEngineVerifier {
         // 旧状态机只认 HUI LKM / helper 通道；KernelPatch 内核经 SuperCall 原地提权时
         // usedHuiHelper=false，会被误判成「引擎未响应（残留）」。这里把 SuperCall
         // 认证结果作为一等证据带回，让刷入修补镜像并重启后能显示「工作中 (KernelPatch)」。
-        val kpActive = KernelPatchBackend.isReady()
+        val mode = KernelPatchBackend.currentMode()
+        val kpActive = mode.isActive
         val kpVersion = if (kpActive) KernelPatchBackend.kernelPatchVersion() else 0L
-        base.copy(kernelPatchActive = kpActive, kernelPatchVersion = kpVersion)
+        base.copy(
+            kernelPatchActive = kpActive,
+            kernelPatchVersion = kpVersion,
+            kernelPatchMode = mode
+        )
     }
 
     /** Evidence belongs to this command's chosen channel, never a later credential sample. */

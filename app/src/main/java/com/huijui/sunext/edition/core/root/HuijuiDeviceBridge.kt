@@ -58,7 +58,7 @@ object HuijuiDeviceBridge {
             // ---------- KernelPatch 内核授权通道 ----------
             // sc_su_grant_uid / sc_su_revoke_uid 直接改内核里的 su allow list。
             // 本应用修补的镜像烧的是专属派生密钥，其他管理器认证不过、读写不到；
-            // 外部内核则会在 UI 明确标注「外部内核 · 同域」，不会悄悄当成专属内核。
+            // 外部内核会进入「辅助器」形态：全部能力开放，但 UI 全程标注来源与同域限制。
             if (kernelPatchPolicyAvailable()) {
                 val rc = if (grant) KernelPatchBackend.grant(uid) else KernelPatchBackend.revoke(uid)
                 if (rc != 0L) {
@@ -69,11 +69,12 @@ object HuijuiDeviceBridge {
                         -22L -> "-EINVAL：写命令参数或密钥校验被拒。"
                         else -> ""
                     }
-                    val domainHint = if (KernelPatchBackend.isManagedKernel()) {
-                        "请确认镜像已 fastboot 刷入并重启。"
-                    } else {
-                        "当前为外部修补内核（接管模式），建议用本应用重新修补并刷入 boot、重启后授权，" +
-                            "可同时获得专属隔离内核。"
+                    val domainHint = when (KernelPatchBackend.currentMode()) {
+                        KernelPatchMode.MANAGER -> "当前为 Root 管理器模式，请确认镜像已 fastboot 刷入并重启。"
+                        KernelPatchMode.COMPANION ->
+                            "当前为辅助器模式（外部内核），全部能力已开放但受该内核限制；" +
+                                "用本应用重新修补并刷入 boot、重启后即可成为独立 Root 管理器，写入通常也随之恢复。"
+                        KernelPatchMode.OFFLINE -> "内核通道未认证。"
                     }
                     return@withContext fail(
                         "内核拒绝写入授权（rc=$rc / $why）$domainHint\n" +
@@ -148,11 +149,11 @@ object HuijuiDeviceBridge {
     private fun unsupportedReason(manager: RootManager): String = when (manager) {
         RootManager.HUIJUI, RootManager.HUIJUI_ULTRA ->
             "SuperCall 未认证：请在「修补 / 安装」填入修补时用的主密钥，回首页刷新后即可管理授权。" +
-                "本应用修补的镜像使用专属派生密钥，APatch / FolkPatch 无法接管"
+                "刷入本应用修补的镜像后即为独立 Root 管理器（专属密钥隔离），APatch / FolkPatch 无法认证"
         RootManager.APATCH, RootManager.FOLKPATCH ->
             "检测到 ${manager.displayName} 修补的内核，但 SuperCall 未认证。" +
-                "若要让三个管理器彻底隔离且授权可写，请用本应用「选择要修补的镜像」重新修补并刷入 boot；" +
-                "显式填入对方实际 SuperKey 仅为接管模式（同一份名单），内核仍可能拒绝本应用写入白名单"
+                "要成为独立 Root 管理器，请用本应用「选择要修补的镜像」重新修补并刷入 boot；" +
+                "显式填入对方实际 SuperKey 则进入辅助器模式（全部能力开放，但名单同域）"
         RootManager.NONE, RootManager.UNKNOWN, RootManager.SHIZUKU ->
             "尚未确认可写入的 Root 授权后端；请先修补并刷入 KernelPatch 内核，或对齐 SuperKey"
         else -> "请在 ${manager.displayName} 中修改授权；本管理器未接入其授权接口"
