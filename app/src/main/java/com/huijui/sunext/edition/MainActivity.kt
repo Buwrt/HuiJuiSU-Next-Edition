@@ -373,6 +373,7 @@ fun MainApp() {
                     composable(AppRoutes.MIGRATION_CHECK) { entry ->
                         MigrationCheckScreen(
                             onBack = { goBack(entry) },
+                            onOpenKpInstall = { openRoute(entry, AppRoutes.KP_INSTALL) },
                             onAppearanceBackup = { openRoute(entry, AppRoutes.APPEARANCE_BACKUP) },
                             onModules = { openRoute(entry, AppRoutes.MODULES) },
                             onSuperuser = { openRoute(entry, AppRoutes.SUPERUSER) }

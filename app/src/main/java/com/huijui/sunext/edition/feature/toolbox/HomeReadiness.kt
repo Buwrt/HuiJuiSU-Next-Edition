@@ -34,11 +34,11 @@ internal fun assessHomeReadiness(
         title, detail, next, label, plan.rootCommandsReady, policyLabel, moduleLabel, confirmed?.packages?.size
     )
     return when {
-        health.outcome == RootProbeOutcome.CHECKING -> guidance("正在核验当前权限", "如出现授权弹窗，请在原管理器中确认。硬件信息、外观备份与本地诊断仍可使用。", HomeNextStep.CHECK_ROOT, "查看检查进度")
+        health.outcome == RootProbeOutcome.CHECKING -> guidance("正在核验当前权限", "如出现授权弹窗，请在原管理器中确认。要取得内核级 Root，请直接修补 boot / init_boot 后刷回。", HomeNextStep.CHECK_ROOT, "去修补 / 安装")
         status is HuiRootStatus.Locked -> guidance("先处理授权环境限制", health.detail, HomeNextStep.DIAGNOSTICS, "打开本地诊断")
-        status is HuiRootStatus.Working && health.isVerified && !plan.rootCommandsReady -> guidance("上次检查已过期", "旧的成功记录不能证明当前仍可执行 Root 命令，使用进阶操作前请重新检查。", HomeNextStep.CHECK_ROOT, "重新检查 Root")
-        !plan.rootCommandsReady -> guidance("先确认 Root，其他工具仍可用", "在原管理器允许 Hypriv 使用 Root 后重新检查；外观备份、本地诊断和设备信息无需 Root。", HomeNextStep.CHECK_ROOT, "检查权限与兼容性")
-        ModuleInstallBackend.forManager(plan.provider) == null -> guidance("Root 可用，后端能力需确认", "命令权限已确认；模块与其他应用授权需按实际后端能力处理，不会自动切换或覆盖原方案。", HomeNextStep.CHECK_ROOT, "查看兼容范围")
+        status is HuiRootStatus.Working && health.isVerified && !plan.rootCommandsReady -> guidance("上次检查已过期", "旧的成功记录不能证明当前仍可执行 Root 命令。要切换为内核级 Root，请修补 boot / init_boot 后刷回。", HomeNextStep.CHECK_ROOT, "去修补 / 安装")
+        !plan.rootCommandsReady -> guidance("尚未取得内核级 Root", "点下方按钮进入 KernelPatch 修补/安装：选原厂 boot 或 init_boot，导出后刷回重启即可获得 Root。外观备份与本地诊断无需 Root。", HomeNextStep.CHECK_ROOT, "去修补 / 安装")
+        ModuleInstallBackend.forManager(plan.provider) == null -> guidance("Root 可用，后端能力需确认", "命令权限已确认；模块与其他应用授权需按实际后端能力处理。如需改为内核级 Root，请修补启动镜像。", HomeNextStep.CHECK_ROOT, "去修补 / 安装")
         else -> guidance("可以开始日常管理", "最近检查已确认 ${plan.providerName} 的 Root 命令通道。模块操作仍会独立核对实际执行结果。", HomeNextStep.MODULES, "查看当前模块")
     }
 }

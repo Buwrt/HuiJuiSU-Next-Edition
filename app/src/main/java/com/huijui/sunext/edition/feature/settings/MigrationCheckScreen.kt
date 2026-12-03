@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun MigrationCheckScreen(
     onBack: () -> Unit,
+    onOpenKpInstall: () -> Unit,
     onAppearanceBackup: () -> Unit,
     onModules: () -> Unit,
     onSuperuser: () -> Unit
@@ -90,6 +91,12 @@ fun MigrationCheckScreen(
                             color = Color.White, fontSize = 18.sp)
                         ZakoText("当前提供者：${plan.providerName}", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
                         ZakoText(detail, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+                        ZakoText("本页只做只读的兼容检查，不会安装或修补 Root。要取得内核级 Root，请点下方主按钮进入 KernelPatch 修补/安装。",
+                            color = Color(0xFFFFD180), fontSize = 12.sp)
+                        Button(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = onOpenKpInstall
+                        ) { ZakoText("去 KernelPatch 修补 / 安装", fontSize = 14.sp) }
                         ZakoText("点击检查可能唤起原管理器的授权弹窗。检查仅读取状态；超时后请先完成授权，再重新检查。",
                             color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
                         OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {

@@ -223,7 +223,7 @@ fun ToolboxScreen(
                         ZakoText(readiness.detail, color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp, lineHeight = 18.sp)
                         TextButton(onClick = {
                             when (readiness.nextStep) {
-                                HomeNextStep.CHECK_ROOT -> onNavigateToRootCheck()
+                                HomeNextStep.CHECK_ROOT -> onNavigateToKpInstall()
                                 HomeNextStep.MODULES -> onNavigateToModule()
                                 HomeNextStep.DIAGNOSTICS -> onNavigateToDiagnostics()
                             }
@@ -231,7 +231,8 @@ fun ToolboxScreen(
                     }
                 }
             }
-            item { QuickActionCard(Icons.Default.VerifiedUser, "Root 检查", "权限、来源与兼容范围", accent, onNavigateToRootCheck, horizontal = columnCount == 1) }
+            item { QuickActionCard(Icons.Default.Build, "修补 / 安装", "boot / init_boot · KernelPatch · KPM", accent, onNavigateToKpInstall, horizontal = columnCount == 1) }
+            item { QuickActionCard(Icons.Default.VerifiedUser, "兼容诊断", "只读检查权限来源与兼容范围", Color(0xFF90A4AE), onNavigateToRootCheck, horizontal = columnCount == 1) }
             item { QuickActionCard(Icons.Default.Security, "应用授权", readiness.policyLabel, Color(0xFF81C784), onNavigateToSuperuser, horizontal = columnCount == 1) }
             item { QuickActionCard(Icons.Default.Extension, "模块管理", readiness.moduleLabel, Color(0xFF8B5CF6), onNavigateToModule, horizontal = columnCount == 1) }
             item { QuickActionCard(Icons.Default.Backup, "外观备份", "主题参数、语言与配置恢复", Color(0xFF4FC3F7), onNavigateToAppearanceBackup, horizontal = columnCount == 1) }
