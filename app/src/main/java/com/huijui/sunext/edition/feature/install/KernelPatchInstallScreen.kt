@@ -324,7 +324,7 @@ fun KernelPatchInstallScreen(
                 HuiTopBar(
                     "安装",
                     modifier = Modifier.padding(horizontal = 8.dp),
-                    subtitle = "KERNELPATCH · BOOT / INIT_BOOT",
+                    subtitle = if (stage == InstallStage.SELECT) null else "KERNELPATCH · BOOT / INIT_BOOT",
                     onBack = onBack
                 )
                 if (isRunning) {
@@ -372,7 +372,8 @@ fun KernelPatchInstallScreen(
                             KpMode.PATCH_AND_INSTALL, KpMode.INACTIVE_SLOT -> Unit
                             KpMode.RESTORE -> Unit
                         }
-                    }
+                    },
+                    plain = true
                 )
 
                 InstallGroup(
@@ -390,7 +391,8 @@ fun KernelPatchInstallScreen(
                     onSelect = { mode ->
                         selected = mode
                         if (mode == KpMode.RESTORE) pickRestore.launch("*/*")
-                    }
+                    },
+                    plain = true
                 )
 
                 } else {
@@ -405,7 +407,8 @@ fun KernelPatchInstallScreen(
                                 color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium
                             )
                             ZakoText(
-                                "内核状态：${kpMode.publicLabel} · ${kpMode.short}",
+                                "内核状态：" + kpMode.publicLabel +
+                                    (if (kpMode == KernelPatchMode.MANAGER) " · ${kpMode.short}" else ""),
                                 color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
                             )
                             TextButton(onClick = { stage = InstallStage.SELECT }) {
@@ -607,7 +610,9 @@ private fun InstallGroup(
     selected: KpMode?,
     accent: Color,
     detail: (KpMode) -> String?,
-    onSelect: (KpMode) -> Unit
+    onSelect: (KpMode) -> Unit,
+    /** 纯选项模式：只显示标题与单选圈，不显示副标题/说明，完全对齐截图的安装页。 */
+    plain: Boolean = false
 ) {
     GlassCard(Modifier.fillMaxWidth(), onClick = onToggle) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -615,7 +620,9 @@ private fun InstallGroup(
             Spacer(Modifier.width(HuiSpace.m))
             Column(Modifier.weight(1f)) {
                 ZakoText(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                ZakoText(subtitle, color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp)
+                if (!plain && subtitle.isNotEmpty()) {
+                    ZakoText(subtitle, color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp)
+                }
             }
             Icon(
                 if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
@@ -654,14 +661,16 @@ private fun InstallGroup(
                                 fontSize = 14.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                             )
-                            ZakoText(
-                                item.summary,
-                                color = Color.White.huiTertiary,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp
-                            )
-                            detail(item.mode)?.let { d ->
-                                ZakoText(d, color = accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            if (!plain) {
+                                ZakoText(
+                                    item.summary,
+                                    color = Color.White.huiTertiary,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp
+                                )
+                                detail(item.mode)?.let { d ->
+                                    ZakoText(d, color = accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                }
                             }
                         }
                     }

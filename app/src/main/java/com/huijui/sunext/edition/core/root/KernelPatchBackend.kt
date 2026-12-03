@@ -187,4 +187,51 @@ internal object KernelPatchBackend {
         if (name.isBlank()) return EINVAL
         return KernelPatchNatives.controlFeature(key, name, state)
     }
+
+    // ---------- 内核级隐藏：真实内核能力，不是 App 层文案 ----------
+
+    /** 写类命令统一先切 root 线程，否则内核回 -EPERM。 */
+    private fun writeReady(key: String): Long = escalateForWrite(key)
+
+    fun setExclude(uid: Int, exclude: Boolean): Long {
+        val key = resolveKey() ?: return EINVAL
+        val su = writeReady(key)
+        if (su != 0L) return su
+        return KernelPatchNatives.setExclude(key, uid, exclude)
+    }
+
+    fun getExclude(uid: Int): Int {
+        val key = resolveKey() ?: return 0
+        return KernelPatchNatives.getExclude(key, uid)
+    }
+
+    fun listExclude(): List<Int> {
+        val key = resolveKey() ?: return emptyList()
+        return KernelPatchNatives.listExclude(key).map { it.toInt() }
+    }
+
+    fun suPath(): String {
+        val key = resolveKey() ?: return ""
+        return KernelPatchNatives.suGetPath(key)
+    }
+
+    fun resetSuPath(path: String): Long {
+        val key = resolveKey() ?: return EINVAL
+        val su = writeReady(key)
+        if (su != 0L) return su
+        return KernelPatchNatives.suResetPath(key, path)
+    }
+
+    fun allAllowSctx(): String {
+        val key = resolveKey() ?: return ""
+        return KernelPatchNatives.getAllAllowSctx(key)
+    }
+
+    /** 传空串清空全放行上下文：收紧到只剩 su 名单授权。 */
+    fun tightenSctx(sctx: String = ""): Long {
+        val key = resolveKey() ?: return EINVAL
+        val su = writeReady(key)
+        if (su != 0L) return su
+        return KernelPatchNatives.setAllAllowSctx(key, sctx)
+    }
 }

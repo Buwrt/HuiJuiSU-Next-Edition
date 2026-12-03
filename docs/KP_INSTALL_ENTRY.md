@@ -742,3 +742,70 @@ debug+release 双包、v1.0.0 资产全部不动。这一轮是**落地闭环**�
 上游仍是 `bmax121/APatch`；`kpimg` / `kptools` 仍由 CI 从 KernelPatch 0.13.9
 拉取；JNI SuperCall、专属派生密钥、一键独立化闭环、双模式、自签密钥、
 debug+release 双包、v1.0.0 资产全部不动。
+
+## 内核级隐藏（比 APatch / FolkPatch 默认更强）+ 功能全量对齐
+
+### 诉求
+
+「APatch 和 FolkPatch 有的功能我的也要有，隐藏效果更好；修补页只有选项、
+没有别的东西；能像它们一样独立让用户取得 Root。」
+
+上一轮已完成：修补页两阶段（SELECT 纯选项 / EXECUTE 执行）、一键独立化闭环、
+身份措辞收敛。本轮补齐**隐藏的硬能力**与首屏的最后一点杂项。
+
+### 功能对照（APatch / FolkPatch → 本应用）
+
+| 能力 | APatch / FolkPatch | 本应用 |
+| --- | --- | --- |
+| 修补 boot / init_boot 取内核级 Root | ✅ | ✅（另有 App 内一键独立化，不需要电脑 fastboot） |
+| 超级用户授权（读写 su allow list） | ✅ | ✅（写命令前原地提权，写入后回读校验） |
+| KPM 加载 / 卸载 / control | ✅ | ✅（首页快捷卡 + 安装页入口） |
+| 系统模块（APM / 类 Magisk 模块） | ✅ | ✅ |
+| 隐藏应用 / 排除名单 | 用户态为主 | ✅ **App 层 11 类可逆收敛 + 内核层 3 项 SuperCall 直写** |
+| 独立获取 Root | 导出后 fastboot | ✅ 一键刷入 + 写后校验 + 重启自动验收 |
+| 隐藏桌面图标 / 痕迹清理 | 部分 | ✅ 全部 mv 备份、绝不 rm、一键恢复 |
+
+### 隐藏升级：从「只清用户态」到「直写内核」
+
+新增 `KernelHideManager`，三项都是 KernelPatch 原生 SuperCall 能力，
+按官方 `bmax121/KernelPatch` 的 `user/supercall.h` ABI 实现，
+并与内核 `call_kstorage_*` 参数对齐：
+
+1. **排除名单直写内核**（`SUPERCALL_KSTORAGE_WRITE` / `KSTORAGE_EXCLUDE_LIST_GROUP=1`）
+   隐藏名单里的包名解析成 uid，逐个写入内核排除名单，**写入后逐个回读校验**；
+   名单中已移除的 uid 同步从内核清掉。不再是只往 `/data/local/tmp` 下发个文本文件。
+   官方 `sc_kstorage_remove` 漏传 `did`（只传了 gid），这里按内核实现补齐。
+2. **su 路径随机化**（`SUPERCALL_SU_RESET_PATH`）
+   把上游固定的 `/system/bin/kp` 换成本次生成的 `/system/bin/.hj_<随机值>`，
+   躲开"查固定路径"的检测；原路径持久化，**一键还原**。JNI 侧限制路径前缀与字符集。
+3. **收紧全放行 scontext**（`SUPERCALL_SU_SET_ALLOW_SCTX`）
+   清空内核里"仅凭 SELinux 上下文即可绕过 su 名单"的口子，缩小检测面与本地提权面；
+   原值持久化，**一键还原**。
+
+链路：`supercall.h`（C 封装）→ `huijui_kp_bridge.cpp`（JNI，新增 7 个 native）
+→ `KernelPatchNatives` → `KernelPatchBackend`（写前 `escalateForWrite`）
+→ `KernelHideManager` → `HideScreen` 新卡片（状态 / 三开关 / 应用 / 还原）。
+
+⚠️ **边界原样保留**：syscall 45、kpimg 本身、KPM hook 都在内核态，
+App 改不了；要抹掉内核特征仍需按设备内核版本加载隐藏 KPM 并逐台真机验收。
+UI 与执行日志都不把 App 层吹成内核特征级隐藏。
+
+### 修补页最后一点杂项
+
+`InstallGroup` 增加 `plain` 模式：SELECT 阶段隐藏分组副标题、每个选项的说明行、
+顶部 `KERNELPATCH · BOOT / INIT_BOOT` 副标题。首屏现在只有：
+标题「安装」+ 返回、4 个单选项、折叠的「选择一个启动来恢复到引导分区」、
+底部「下一步」。密钥输入、执行日志、一键独立化结果、重启验收全部收进
+点「下一步」后的 EXECUTE 页，视觉仍是本软件深色玻璃体系。
+
+### 身份措辞再收敛
+
+- `HuijuiDeviceBridge` / `IndependentInstaller` 的用户可见失败文案去掉「辅助器模式」
+- 超级用户页、安装执行页状态行不再拼接 `short` 里的「外部内核 · 待独立」
+- 精确身份只留在诊断 / 排错（`diagnostic()`、`RootMigrationPlan`、执行日志）
+
+### 不变
+
+上游 `bmax121/APatch`（非 KernelSU 下游）；`kpimg` / `kptools` 仍由 CI 从
+KernelPatch 0.13.9 官方 Release 拉取；专属派生密钥 `hj1.*`、一键独立化、
+双模式、自签密钥、debug+release 双包、v1.0.0 资产全部不动。

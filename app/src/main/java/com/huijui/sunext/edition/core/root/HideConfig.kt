@@ -5,9 +5,12 @@ import android.content.Context
 /**
  * 隐藏名单与清理项配置的本地持久化。
  *
- * 「隐藏名单」语义：对这些应用执行**定向痕迹收敛**（清检测缓存、写入下发名单，
- * 供后续可选 KPM 隐藏模块消费）。它不等于内核侧的 per-process 隐藏 —— 那需要
- * syscall 级 hook，App 层做不到，UI 里会明确写出这个边界。
+ * 「隐藏名单」语义有两层，本版本已同时具备：
+ *  · App 层：定向痕迹收敛（清检测缓存、写入下发名单供可选 KPM 消费）；
+ *  · 内核层：[KernelHideManager] 把名单解析成 uid，直写 KernelPatch 的
+ *    KStorage 排除名单（group 1），写入后逐个回读校验。
+ * 两者都不等于抹掉 syscall 45 / kpimg 内核特征 —— 那仍需隐藏 KPM，
+ * UI 里会原样写出这个边界。
  *
  * 所有开关默认全开；配置只存本机 SharedPreferences，不上传、不写进 APK。
  */

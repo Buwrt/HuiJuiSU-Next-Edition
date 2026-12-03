@@ -72,7 +72,7 @@ object HuijuiDeviceBridge {
                     val domainHint = when (KernelPatchBackend.currentMode()) {
                         KernelPatchMode.MANAGER -> "当前为 Root 管理器模式，请确认镜像已 fastboot 刷入并重启。"
                         KernelPatchMode.COMPANION ->
-                            "当前为辅助器模式（外部内核），全部能力已开放但受该内核限制；" +
+                            "当前为外部内核，全部能力已开放但受该内核限制；" +
                                 "用本应用重新修补并刷入 boot、重启后即可成为独立 Root 管理器，写入通常也随之恢复。"
                         KernelPatchMode.OFFLINE -> "内核通道未认证。"
                     }
@@ -153,7 +153,7 @@ object HuijuiDeviceBridge {
         RootManager.APATCH, RootManager.FOLKPATCH ->
             "检测到 ${manager.displayName} 修补的内核，但 SuperCall 未认证。" +
                 "要成为独立 Root 管理器，请用本应用「选择要修补的镜像」重新修补并刷入 boot；" +
-                "显式填入对方实际 SuperKey 则进入辅助器模式（全部能力开放，但名单同域）"
+                "显式填入对方实际 SuperKey 则为外部内核模式（能力全部开放，但名单同域）"
         RootManager.NONE, RootManager.UNKNOWN, RootManager.SHIZUKU ->
             "尚未确认可写入的 Root 授权后端；请先修补并刷入 KernelPatch 内核，或对齐 SuperKey"
         else -> "请在 ${manager.displayName} 中修改授权；本管理器未接入其授权接口"

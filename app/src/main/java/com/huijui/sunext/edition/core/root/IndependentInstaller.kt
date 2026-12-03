@@ -95,7 +95,7 @@ object IndependentInstaller {
                 p.edit().putString(KEY_RESULT, "failed_external").commit()
                 _state.value = IndependentState(
                     IndependentPhase.FAILED_EXTERNAL,
-                    "上次刷写未生效：重启后仍是外部内核（辅助器）。可能未真正重启、刷错分区，" +
+                    "上次刷写未生效：重启后仍是外部内核。可能未真正重启、刷错分区，" +
                         "或被 AVB 回滚到旧镜像。请用原厂备份恢复后重试。",
                     backup
                 )

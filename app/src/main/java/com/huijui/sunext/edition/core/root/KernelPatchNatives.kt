@@ -28,6 +28,13 @@ internal object KernelPatchNatives {
     private external fun nativeSetSuperKey(superKey: String, next: String): Long
     private external fun nativeSuGetSafemode(superKey: String): Long
     private external fun nativeControlFeature(superKey: String, name: String, state: Int): Long
+    private external fun nativeSetExclude(superKey: String, uid: Int, exclude: Int): Long
+    private external fun nativeGetExclude(superKey: String, uid: Int): Int
+    private external fun nativeListExclude(superKey: String): LongArray
+    private external fun nativeSuGetPath(superKey: String): String
+    private external fun nativeSuResetPath(superKey: String, path: String): Long
+    private external fun nativeGetAllAllowSctx(superKey: String): String
+    private external fun nativeSetAllAllowSctx(superKey: String, sctx: String): Long
 
     fun ready(superKey: String): Boolean =
         loaded && runCatching { nativeReady(superKey) }.getOrDefault(false)
@@ -81,4 +88,26 @@ internal object KernelPatchNatives {
 
     fun controlFeature(superKey: String, name: String, state: Int): Long =
         if (loaded) runCatching { nativeControlFeature(superKey, name, state) }.getOrDefault(-22) else -22
+
+    // ---------- 内核级隐藏 ----------
+    fun setExclude(superKey: String, uid: Int, exclude: Boolean): Long =
+        if (loaded) runCatching { nativeSetExclude(superKey, uid, if (exclude) 1 else 0) }.getOrDefault(-22) else -22
+
+    fun getExclude(superKey: String, uid: Int): Int =
+        if (loaded) runCatching { nativeGetExclude(superKey, uid) }.getOrDefault(0) else 0
+
+    fun listExclude(superKey: String): LongArray =
+        if (loaded) runCatching { nativeListExclude(superKey) }.getOrDefault(longArrayOf()) else longArrayOf()
+
+    fun suGetPath(superKey: String): String =
+        if (loaded) runCatching { nativeSuGetPath(superKey) }.getOrDefault("") else ""
+
+    fun suResetPath(superKey: String, path: String): Long =
+        if (loaded) runCatching { nativeSuResetPath(superKey, path) }.getOrDefault(-22) else -22
+
+    fun getAllAllowSctx(superKey: String): String =
+        if (loaded) runCatching { nativeGetAllAllowSctx(superKey) }.getOrDefault("") else ""
+
+    fun setAllAllowSctx(superKey: String, sctx: String): Long =
+        if (loaded) runCatching { nativeSetAllAllowSctx(superKey, sctx) }.getOrDefault(-22) else -22
 }

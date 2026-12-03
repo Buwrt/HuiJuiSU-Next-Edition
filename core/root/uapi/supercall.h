@@ -122,6 +122,81 @@ static inline long sc_su_get_safemode(const char *key)
     return syscall(__NR_supercall, key, kp_ver_and_cmd(SUPERCALL_SU_GET_SAFEMODE));
 }
 
+/* ---------- 内核级隐藏：su 路径 / 全放行 scontext ---------- */
+
+/**
+ * 收紧「无需授权即可提权的 SELinux 上下文」。
+ * 传空串表示清空全放行上下文：此后任何进程都不能仅凭 scontext 绕过 su 名单。
+ * 这是 APatch / FolkPatch 默认没有主动收紧的一项，能缩小检测面与攻击面。
+ */
+static inline long sc_su_get_all_allow_sctx(const char *key, char *out, int len)
+{
+    if (!kp_key_ok(key) || !out || len <= 0) return -EINVAL;
+    (void)len;
+    return syscall(__NR_supercall, key, kp_ver_and_cmd(SUPERCALL_SU_GET_ALLOW_SCTX), out);
+}
+
+static inline long sc_su_reset_all_allow_sctx(const char *key, const char *sctx)
+{
+    if (!kp_key_ok(key) || !sctx) return -EINVAL;
+    return syscall(__NR_supercall, key, kp_ver_and_cmd(SUPERCALL_SU_SET_ALLOW_SCTX), sctx);
+}
+
+/* ---------- 内核级隐藏：KStorage 排除名单（group 1） ---------- */
+
+/**
+ * 内核侧 per-uid 排除名单。did = uid，data = int(1)。
+ * 官方 user/supercall.h 的 sc_kstorage_remove 漏传 did（只传了 gid），
+ * 与内核 call_kstorage_remove(gid, did) 不匹配；这里按内核实现补齐 did。
+ */
+static inline long sc_kstorage_write(const char *key, int gid, long did,
+                                     void *data, int offset, int dlen)
+{
+    if (!kp_key_ok(key) || !data || dlen <= 0) return -EINVAL;
+    return syscall(__NR_supercall, key, kp_ver_and_cmd(SUPERCALL_KSTORAGE_WRITE),
+                   gid, did, data, (((long)offset << 32) | (long)dlen));
+}
+
+static inline long sc_kstorage_read(const char *key, int gid, long did,
+                                    void *out, int offset, int dlen)
+{
+    if (!kp_key_ok(key) || !out || dlen <= 0) return -EINVAL;
+    return syscall(__NR_supercall, key, kp_ver_and_cmd(SUPERCALL_KSTORAGE_READ),
+                   gid, did, out, (((long)offset << 32) | (long)dlen));
+}
+
+static inline long sc_kstorage_list_ids(const char *key, int gid, long *ids, int ids_len)
+{
+    if (!kp_key_ok(key) || !ids || ids_len <= 0) return -EINVAL;
+    return syscall(__NR_supercall, key, kp_ver_and_cmd(SUPERCALL_KSTORAGE_LIST_IDS),
+                   gid, ids, ids_len);
+}
+
+static inline long sc_kstorage_remove(const char *key, int gid, long did)
+{
+    if (!kp_key_ok(key)) return -EINVAL;
+    return syscall(__NR_supercall, key, kp_ver_and_cmd(SUPERCALL_KSTORAGE_REMOVE), gid, did);
+}
+
+static inline long sc_set_ap_mod_exclude(const char *key, uid_t uid, int exclude)
+{
+    if (exclude) {
+        int v = 1;
+        return sc_kstorage_write(key, KSTORAGE_EXCLUDE_LIST_GROUP, (long)uid,
+                                 &v, 0, (int)sizeof(v));
+    }
+    return sc_kstorage_remove(key, KSTORAGE_EXCLUDE_LIST_GROUP, (long)uid);
+}
+
+static inline int sc_get_ap_mod_exclude(const char *key, uid_t uid)
+{
+    int v = 0;
+    long rc = sc_kstorage_read(key, KSTORAGE_EXCLUDE_LIST_GROUP, (long)uid,
+                               &v, 0, (int)sizeof(v));
+    if (rc < 0) return 0;
+    return v;
+}
+
 /* ---------- KPM：内核补丁模块 ---------- */
 
 static inline long sc_kpm_load(const char *key, const char *path, const char *args, void *reserved)

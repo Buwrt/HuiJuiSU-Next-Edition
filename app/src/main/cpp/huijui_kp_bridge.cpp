@@ -18,6 +18,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
+#include <cctype>
 #include <string>
 #include <vector>
 
@@ -195,6 +196,77 @@ static jlong kpControlFeature(JNIEnv *env, jobject, jstring key, jstring name, j
     return (jlong)sc_control_feature(s, n.c(), (int)state);
 }
 
+/* ---------- 内核级隐藏：排除名单 / su 路径 / 全放行 scontext ---------- */
+
+static jlong kpSetExclude(JNIEnv *env, jobject, jstring key, jint uid, jint exclude) {
+    JStr k(env, key);
+    const char *s = checkedKey(k);
+    if (!s || uid < 0) return -EINVAL;
+    return (jlong)sc_set_ap_mod_exclude(s, (uid_t)uid, exclude ? 1 : 0);
+}
+
+static jint kpGetExclude(JNIEnv *env, jobject, jstring key, jint uid) {
+    JStr k(env, key);
+    const char *s = checkedKey(k);
+    if (!s || uid < 0) return 0;
+    return (jint)sc_get_ap_mod_exclude(s, (uid_t)uid);
+}
+
+/** 返回排除名单里的 uid 数组；内核返回的是已列出的 id 个数。 */
+static jlongArray kpListExclude(JNIEnv *env, jobject, jstring key) {
+    JStr k(env, key);
+    const char *s = checkedKey(k);
+    if (!s) return env->NewLongArray(0);
+    long ids[256] = {0};
+    long n = sc_kstorage_list_ids(s, KSTORAGE_EXCLUDE_LIST_GROUP, ids, 256);
+    if (n <= 0 || n > 256) return env->NewLongArray(0);
+    jlongArray out = env->NewLongArray((jsize)n);
+    std::vector<jlong> tmp((size_t)n);
+    for (long i = 0; i < n; i++) tmp[(size_t)i] = (jlong)ids[i];
+    env->SetLongArrayRegion(out, 0, (jsize)n, tmp.data());
+    return out;
+}
+
+static jstring kpSuGetPath(JNIEnv *env, jobject, jstring key) {
+    JStr k(env, key);
+    const char *s = checkedKey(k);
+    char buf[SU_PATH_MAX_LEN] = {0};
+    if (s) sc_su_get_path(s, buf, (int)sizeof(buf));
+    return env->NewStringUTF(buf);
+}
+
+static jlong kpSuResetPath(JNIEnv *env, jobject, jstring key, jstring path) {
+    JStr k(env, key), p(env, path);
+    const char *s = checkedKey(k);
+    if (!s || !p.ok()) return -EINVAL;
+    // 路径只放行 /system/bin 与 /system/usr 下的安全字符，避免把任意字符串塞进内核
+    const char *v = p.c();
+    if (strncmp(v, "/system/bin/", 12) != 0 && strncmp(v, "/system/usr/", 12) != 0) return -EINVAL;
+    if (strlen(v) >= SU_PATH_MAX_LEN) return -EINVAL;
+    for (const char *c = v; *c; ++c) {
+        if (!(std::isalnum((unsigned char)*c) || *c == '/' || *c == '_' || *c == '.' || *c == '-'))
+            return -EINVAL;
+    }
+    return (jlong)sc_su_reset_path(s, v);
+}
+
+static jstring kpGetAllAllowSctx(JNIEnv *env, jobject, jstring key) {
+    JStr k(env, key);
+    const char *s = checkedKey(k);
+    char buf[SUPERCALL_SCONTEXT_LEN + 1] = {0};
+    if (s) sc_su_get_all_allow_sctx(s, buf, (int)sizeof(buf));
+    return env->NewStringUTF(buf);
+}
+
+/** 传空串清空「全放行 scontext」，收紧到只剩 su 名单授权。 */
+static jlong kpSetAllAllowSctx(JNIEnv *env, jobject, jstring key, jstring sctx) {
+    JStr k(env, key), c(env, sctx);
+    const char *s = checkedKey(k);
+    if (!s) return -EINVAL;
+    if (c.c()[0] && strlen(c.c()) > SUPERCALL_SCONTEXT_LEN) return -EINVAL;
+    return (jlong)sc_su_reset_all_allow_sctx(s, c.c());
+}
+
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     JNIEnv *env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK || !env) {
@@ -221,6 +293,13 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
         {"nativeSetSuperKey",       "(Ljava/lang/String;Ljava/lang/String;)J",       reinterpret_cast<void *>(&kpSetSuperKey)},
         {"nativeSuGetSafemode",     "(Ljava/lang/String;)J",                        reinterpret_cast<void *>(&kpSafemode)},
         {"nativeControlFeature",    "(Ljava/lang/String;Ljava/lang/String;I)J",      reinterpret_cast<void *>(&kpControlFeature)},
+        {"nativeSetExclude",        "(Ljava/lang/String;II)J",                       reinterpret_cast<void *>(&kpSetExclude)},
+        {"nativeGetExclude",        "(Ljava/lang/String;I)I",                        reinterpret_cast<void *>(&kpGetExclude)},
+        {"nativeListExclude",       "(Ljava/lang/String;)[J",                        reinterpret_cast<void *>(&kpListExclude)},
+        {"nativeSuGetPath",         "(Ljava/lang/String;)Ljava/lang/String;",        reinterpret_cast<void *>(&kpSuGetPath)},
+        {"nativeSuResetPath",       "(Ljava/lang/String;Ljava/lang/String;)J",       reinterpret_cast<void *>(&kpSuResetPath)},
+        {"nativeGetAllAllowSctx",   "(Ljava/lang/String;)Ljava/lang/String;",        reinterpret_cast<void *>(&kpGetAllAllowSctx)},
+        {"nativeSetAllAllowSctx",   "(Ljava/lang/String;Ljava/lang/String;)J",       reinterpret_cast<void *>(&kpSetAllAllowSctx)},
     };
     if (env->RegisterNatives(clazz, methods, sizeof(methods) / sizeof(methods[0])) < 0) {
         LOGE("注册 KernelPatch native 方法失败");

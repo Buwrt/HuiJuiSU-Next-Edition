@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.huijui.sunext.edition.core.root.HideConfig
+import com.huijui.sunext.edition.core.root.KernelHideManager
 import com.huijui.sunext.edition.core.root.RootTraceCleaner
 import com.huijui.sunext.edition.core.ui.component.GlassCard
 import com.huijui.sunext.edition.core.ui.component.HuiFrostedScaffold
@@ -65,6 +66,9 @@ fun HideScreen(onBack: () -> Unit) {
     var toggles by remember {
         mutableStateOf(HideConfig.OPTIONS.associate { it.first to HideConfig.isEnabled(context, it.first) })
     }
+    var kernelStatus by remember { mutableStateOf(KernelHideManager.status(context)) }
+    var kernelOpts by remember { mutableStateOf(KernelHideManager.Options()) }
+    var kernelBusy by remember { mutableStateOf(false) }
 
     val emit: suspend (String) -> Unit = { line ->
         withContext(Dispatchers.Main.immediate) {
@@ -116,6 +120,34 @@ fun HideScreen(onBack: () -> Unit) {
         }
     }
 
+    fun runKernelApply() {
+        if (kernelBusy) return
+        scope.launch {
+            kernelBusy = true
+            try {
+                KernelHideManager.apply(context, kernelOpts, emit)
+            } catch (e: Exception) {
+                emit("✘ 内核级隐藏异常：${e.message}")
+            }
+            kernelStatus = KernelHideManager.status(context)
+            kernelBusy = false
+        }
+    }
+
+    fun runKernelRestore() {
+        if (kernelBusy) return
+        scope.launch {
+            kernelBusy = true
+            try {
+                KernelHideManager.restore(context, emit)
+            } catch (e: Exception) {
+                emit("✘ 内核还原异常：${e.message}")
+            }
+            kernelStatus = KernelHideManager.status(context)
+            kernelBusy = false
+        }
+    }
+
     val filteredApps = remember(query, apps) {
         val q = query.trim()
         apps.filter { q.isEmpty() || it.label.contains(q, true) || it.pkg.contains(q, true) }
@@ -154,9 +186,10 @@ fun HideScreen(onBack: () -> Unit) {
                             color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium
                         )
                         ZakoText(
-                            "覆盖 11 类检测点（su 路径、管理器包名、KernelPatch / KPM 残留、" +
-                                "修补产物、挂载点与属性特征、日志、定向应用缓存、桌面图标），" +
-                                "比 APatch / FolkPatch 自带的隐藏项更全；所有收敛均 mv 备份、绝不 rm，可一键原样恢复。",
+                            "两层能力：① App 层 11 类检测点（su 路径、管理器包名、KernelPatch / KPM 残留、" +
+                                "修补产物、挂载点与属性特征、日志、定向应用缓存、桌面图标），全部 mv 备份、绝不 rm，可一键恢复；" +
+                                "② 内核层 3 项 SuperCall 直写（排除名单 / su 路径随机化 / 收紧全放行 scontext），" +
+                                "写入后逐个回读校验。比 APatch / FolkPatch 默认只做用户态隐藏更全。",
                             color = Color.White.copy(alpha = 0.82f), fontSize = 11.sp, lineHeight = 17.sp
                         )
                         ZakoText(
@@ -165,6 +198,82 @@ fun HideScreen(onBack: () -> Unit) {
                                 "要内核级隐藏需按设备内核版本加载隐藏 KPM 并逐台真机验收。",
                             color = Color(0xFFFFB74D), fontSize = 11.sp, lineHeight = 17.sp
                         )
+                    }
+                }
+
+                // 内核级隐藏：真实 SuperCall 直写，与 App 层收敛互补
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        ZakoText(
+                            "内核级隐藏（SuperCall 直写）",
+                            color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium
+                        )
+                        ZakoText(
+                            "把隐藏名单写进 KernelPatch 内核排除名单（KStorage group 1），" +
+                                "随机化固定的 /system/bin/kp 路径，并收紧全放行 SELinux 上下文。" +
+                                "这三项都是 APatch / FolkPatch 默认没有主动开启的内核能力，" +
+                                "每项写入后都会回读校验，不靠文案伪装。",
+                            color = Color.White.huiTertiary, fontSize = 11.sp, lineHeight = 16.sp
+                        )
+                        val kernelChannelText = if (kernelStatus.channelReady) "已认证" else "未认证"
+                        val kernelPathText = kernelStatus.suPath.ifEmpty { "未读取" }
+                        val kernelPathSuffix = if (kernelStatus.randomized) "（已随机化）" else ""
+                        val kernelSctxText = if (kernelStatus.sctxTightened) "sctx 已收紧" else "sctx 原样"
+                        ZakoText(
+                            "通道：$kernelChannelText · 内核排除名单 ${kernelStatus.excludeUids.size} 项 · " +
+                                "su 路径：$kernelPathText$kernelPathSuffix · $kernelSctxText",
+                            color = accent, fontSize = 10.sp, lineHeight = 15.sp
+                        )
+                        listOf(
+                            Triple("同步内核排除名单", kernelOpts.syncExclude) { v: Boolean ->
+                                kernelOpts = kernelOpts.copy(syncExclude = v)
+                            },
+                            Triple("随机化 su 路径", kernelOpts.randomizeSuPath) { v: Boolean ->
+                                kernelOpts = kernelOpts.copy(randomizeSuPath = v)
+                            },
+                            Triple("收紧全放行 scontext", kernelOpts.tightenSctx) { v: Boolean ->
+                                kernelOpts = kernelOpts.copy(tightenSctx = v)
+                            }
+                        ).forEach { (title, checked, onChange) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                ZakoText(
+                                    title,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontSize = 12.sp, modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = checked,
+                                    onCheckedChange = onChange,
+                                    colors = SwitchDefaults.colors(checkedThumbColor = accent)
+                                )
+                            }
+                        }
+                        ZakoText(
+                            "⚠️ 边界：syscall 45、kpimg 与 KPM hook 仍在内核态，App 改不了；" +
+                                "内核特征级隐藏需按设备内核版本加载隐藏 KPM 并逐台验收。" +
+                                "收紧 scontext 后若个别工具的 su 调用失效，点「还原内核设置」即可。",
+                            color = Color(0xFFFFB74D), fontSize = 10.sp, lineHeight = 15.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { runKernelApply() },
+                                enabled = !kernelBusy && kernelStatus.channelReady,
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black)
+                            ) {
+                                ZakoText(
+                                    if (kernelBusy) "处理中…" else "应用内核级隐藏",
+                                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { runKernelRestore() },
+                                enabled = !kernelBusy && kernelStatus.channelReady,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                ZakoText("还原内核设置", color = accent, fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
 
