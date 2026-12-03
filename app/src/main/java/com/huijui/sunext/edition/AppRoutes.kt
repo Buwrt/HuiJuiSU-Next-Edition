@@ -14,6 +14,8 @@ object AppRoutes {
     const val KERNEL_MODULES = "kernel_modules"
     const val EFFECTS = "effects_gallery"
     const val FLASH = "toolbox_flash"
+    /** 首页 Root 状态卡点击进入：KernelPatch 修补 / 安装模式选择。 */
+    const val KP_INSTALL = "kp_install"
     const val CONSOLE = "toolbox_console"
     const val BACKUP = "toolbox_backup"
     const val CPU = "toolbox_cpu"

@@ -44,8 +44,18 @@ internal object KernelPatchBootPatcher {
     /** 把 assets/kp 下的工具与脚本释放到 filesDir/kp，并赋予可执行权限。 */
     fun prepare(context: Context, log: (String) -> Unit = {}): File? {
         val dir = File(context.filesDir, "kp").apply { mkdirs() }
+        // 「使用本地补丁文件(KPimg)」把用户选的文件存成 kpimg.custom；
+        // 这里优先释放它，否则 prepare() 每轮都会用 assets 里的内置 kpimg 覆盖，
+        // 用户在安装页选的自定义 KPimg 会静默失效。
+        val customKpimg = File(dir, "kpimg.custom")
         for (name in ASSETS) {
             val out = File(dir, name)
+            if (name == "kpimg" && customKpimg.isFile && customKpimg.length() > 0L) {
+                runCatching { customKpimg.copyTo(out, overwrite = true) }
+                    .onFailure { log("本地 KPimg 释放失败：${it.message}") }
+                log("已启用本地自定义 KPimg（${customKpimg.length()} 字节）")
+                continue
+            }
             runCatching {
                 context.assets.open("kp/$name").use { input ->
                     out.outputStream().use { input.copyTo(it) }

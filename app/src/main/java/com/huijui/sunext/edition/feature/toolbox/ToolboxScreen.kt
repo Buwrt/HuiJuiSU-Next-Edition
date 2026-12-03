@@ -101,6 +101,7 @@ fun ToolboxScreen(
     onNavigateToModule: () -> Unit,
     onNavigateToHotInstall: () -> Unit,
     onNavigateToRootCheck: () -> Unit,
+    onNavigateToKpInstall: () -> Unit,
     onNavigateToSuperuser: () -> Unit,
     onNavigateToAppearanceBackup: () -> Unit,
     onNavigateToDiagnostics: () -> Unit,
@@ -211,7 +212,7 @@ fun ToolboxScreen(
                 HeroStatusCard(
                     status = displayStatus,
                     grantedCount = readiness.grantedCount,
-                    onClick = onNavigateToRootCheck
+                    onClick = onNavigateToKpInstall
                 )
             }
 
@@ -241,6 +242,7 @@ fun ToolboxScreen(
                     Column {
                         ZakoText("进阶安装", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = onNavigateToKpInstall) { ZakoText("KernelPatch 安装", color = accent) }
                             TextButton(onClick = onNavigateToOverride) { ZakoText("镜像修补", color = accent) }
                             TextButton(onClick = onNavigateToFlash) { ZakoText("分区刷入", color = accent) }
                             TextButton(onClick = onNavigateToHotInstall) { ZakoText("HUI 模式", color = accent) }
@@ -605,7 +607,7 @@ private fun managerLabel(manager: RootManager): String = when (manager) {
 
 private fun subtitled(status: HuiRootStatus): String = when (status) {
     HuiRootStatus.Unknown -> "正在探测底层引擎"
-    HuiRootStatus.NotRooted -> "点此检查权限与兼容范围"
+    HuiRootStatus.NotRooted -> "点此修补 boot / init_boot，刷回后即可取得内核级 Root"
     is HuiRootStatus.Locked -> "作弊哨兵已触发 · ${EnvironmentPurge.remainingLockText()}"
     is HuiRootStatus.Working -> status.detail
 }

@@ -85,6 +85,7 @@ import com.huijui.sunext.edition.core.ui.language.LocalLanguageMode
 import com.huijui.sunext.edition.core.ui.language.ZakoText
 import com.huijui.sunext.edition.core.ui.theme.HuijuiTheme
 import com.huijui.sunext.edition.core.utils.AppSettings
+import com.huijui.sunext.edition.feature.install.KernelPatchInstallScreen
 import com.huijui.sunext.edition.feature.module.ModuleScreen
 import com.huijui.sunext.edition.feature.module.ModuleWebUIScreen
 import com.huijui.sunext.edition.feature.onboarding.OnboardingScreen
@@ -273,6 +274,7 @@ fun MainApp() {
                             onNavigateToModule = { openRoute(entry, AppRoutes.MODULES) },
                             onNavigateToHotInstall = { openRoute(entry, AppRoutes.HUI_MODE) },
                             onNavigateToRootCheck = { openRoute(entry, AppRoutes.MIGRATION_CHECK) },
+                            onNavigateToKpInstall = { openRoute(entry, AppRoutes.KP_INSTALL) },
                             onNavigateToSuperuser = { openRoute(entry, AppRoutes.SUPERUSER) },
                             onNavigateToAppearanceBackup = { openRoute(entry, AppRoutes.APPEARANCE_BACKUP) },
                             onNavigateToDiagnostics = { openRoute(entry, AppRoutes.DIAGNOSTICS) },
@@ -292,6 +294,12 @@ fun MainApp() {
                     composable(AppRoutes.EFFECTS) { entry -> EffectsGalleryScreen(onBack = { goBack(entry) }) }
 
                     composable(AppRoutes.FLASH) { entry -> FlashScreen(onBack = { goBack(entry) }) }
+                    composable(AppRoutes.KP_INSTALL) { entry ->
+                        KernelPatchInstallScreen(
+                            onBack = { goBack(entry) },
+                            onOpenFlash = { openRoute(entry, AppRoutes.FLASH) }
+                        )
+                    }
                     composable(AppRoutes.CONSOLE) { entry -> HuijuiConsoleScreen(onBack = { goBack(entry) }) }
                     composable(AppRoutes.BACKUP) { entry -> BackupScreen(onBack = { goBack(entry) }) }
                     composable(AppRoutes.CPU) { entry -> CpuControlScreen(onBack = { goBack(entry) }) }

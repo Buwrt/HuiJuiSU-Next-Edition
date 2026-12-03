@@ -1,0 +1,50 @@
+# 首页 Root 状态卡 → KernelPatch 修补 / 安装入口
+
+## 改了什么
+
+用户点首页那张 `ROOT STATUS` 卡片（图里显示「未取得 Root / 授权 未核验」的那张），
+现在直接进入 **KernelPatch 修补/安装** 模式选择页，交互与 APatch / FolkPatch 的
+「安装 → KernelPatch 修补/安装」一致，但视觉全部沿用 HuiJuiSU 自己的深色玻璃体系。
+
+| 位置 | 改动 |
+| --- | --- |
+| `AppRoutes.kt` | 新增 `KP_INSTALL = "kp_install"` |
+| `MainActivity.kt` | 注册该路由；首页新增 `onNavigateToKpInstall`；恢复/槽位操作转交 `FLASH` 页 |
+| `ToolboxScreen.kt` | `HeroStatusCard.onClick` 改为 `onNavigateToKpInstall`；未 Root 副标题改为「点此修补 boot / init_boot…」；进阶安装补一个直达入口 |
+| `feature/install/KernelPatchInstallScreen.kt` | 新页面 |
+| `core/root/KernelPatchBootPatcher.kt` | `prepare()` 优先释放 `kpimg.custom`，让「本地 KPimg」真正生效 |
+
+## 页面结构（对齐 FolkPatch 第二张图，深色皮）
+
+- 顶栏：`HuiTopBar("安装", subtitle="KERNELPATCH · BOOT / INIT_BOOT")`
+- 分组 1「KernelPatch 修补/安装」（默认展开）
+  - 选择要修补的镜像
+  - 使用本地补丁文件 (KPimg)
+  - 修补并安装
+  - 安装到未激活槽位 (OTA 后)
+- 分组 2「选择一个启动来恢复到引导分区」（默认折叠）
+- SuperKey 输入（首次修补必填，8–63 位，加密存本机）
+- 执行日志
+- 底部「下一步」按钮（选中后可用）
+
+容器用 `HuiFrostedScaffold` + `GlassCard` + `ZakoText` + `HuiIconBadge`，
+配色取 `AppSettings.accentColor`，与首页状态卡同源，不是 FolkPatch 的浅色 Material。
+
+## 每个选项实际做什么
+
+| 选项 | 后端 |
+| --- | --- |
+| 选择要修补的镜像 | SAF 选 boot/init_boot → `KernelPatchBootPatcher.patch()` → 导出 `HuiJuiSU-patched-*.img` 到应用下载目录 |
+| 使用本地补丁文件 (KPimg) | 复制为 `filesDir/kp/kpimg.custom` → `prepare()` 优先释放 → 再走 patch |
+| 修补并安装 | 需已 Root → `resolveBootTarget()` → `flash()` 刷回当前启动分区 |
+| 安装到未激活槽位 | 读 `ro.boot.slot_suffix`，把当前槽位路径换成对侧后 `flash()`；无法自动定位时转交分区刷入页 |
+| 恢复引导分区 | 选原厂镜像 → 转交已有「分区刷入」页写回，不在这里裸写块设备 |
+
+未取得 Root 时页面顶部会提示：仍可修补本地镜像并导出，刷回后重启即可获得内核级 Root。
+这对应「用户只刷 boot / init_boot 就取得 root」的路径。
+
+## 注意
+
+- 修补必须显式提供 SuperKey；源码不含任何默认密钥。
+- 自定义 KPimg 会一直生效，直到用户清除应用数据或重新选择。
+- 「恢复引导分区」与「无法自动定位对侧槽位」都跳到现有刷入页，避免在模式选择页直接写块设备。
