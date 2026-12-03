@@ -225,15 +225,18 @@ fun HideScreen(onBack: () -> Unit) {
                             color = accent, fontSize = 10.sp, lineHeight = 15.sp
                         )
                         listOf(
-                            Triple("同步内核排除名单", kernelOpts.syncExclude) { v: Boolean ->
-                                kernelOpts = kernelOpts.copy(syncExclude = v)
-                            },
-                            Triple("随机化 su 路径", kernelOpts.randomizeSuPath) { v: Boolean ->
-                                kernelOpts = kernelOpts.copy(randomizeSuPath = v)
-                            },
-                            Triple("收紧全放行 scontext", kernelOpts.tightenSctx) { v: Boolean ->
-                                kernelOpts = kernelOpts.copy(tightenSctx = v)
-                            }
+                            Triple<String, Boolean, (Boolean) -> Unit>(
+                                "同步内核排除名单", kernelOpts.syncExclude,
+                                { v -> kernelOpts = kernelOpts.copy(syncExclude = v) }
+                            ),
+                            Triple<String, Boolean, (Boolean) -> Unit>(
+                                "随机化 su 路径", kernelOpts.randomizeSuPath,
+                                { v -> kernelOpts = kernelOpts.copy(randomizeSuPath = v) }
+                            ),
+                            Triple<String, Boolean, (Boolean) -> Unit>(
+                                "收紧全放行 scontext", kernelOpts.tightenSctx,
+                                { v -> kernelOpts = kernelOpts.copy(tightenSctx = v) }
+                            )
                         ).forEach { (title, checked, onChange) ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 ZakoText(

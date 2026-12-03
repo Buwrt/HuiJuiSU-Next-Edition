@@ -66,7 +66,7 @@ object RootTraceCleaner {
         emit("── 开始隐藏与痕迹清理（${enabled.size}/${HideConfig.OPTIONS.size} 项，隐藏名单 $count 个）──")
         emit("边界：App 层收敛用户态痕迹；内核 syscall 45 / kpimg 特征需隐藏 KPM 才能处理")
         val r = RootExec.run("sh '${f.absolutePath}'", 120)
-        val lines = r.out.lineSequence().filter { it.isNotBlank() }.takeLast(140).toList()
+        val lines = r.out.lineSequence().filter { it.isNotBlank() }.toList().takeLast(140)
         for (line in lines) emit(line)
         emit(if (r.ok) "✔ 清理结束，所有收敛项均可一键恢复" else "✘ 执行未完成（code=${r.code}），可点一键恢复还原")
         return r.ok
@@ -76,7 +76,7 @@ object RootTraceCleaner {
         val f = writeScript(context, "huijui_hide_restore.sh", buildRestoreScript(context))
         emit("── 一键恢复 ──")
         val r = RootExec.run("sh '${f.absolutePath}'", 90)
-        val lines = r.out.lineSequence().filter { it.isNotBlank() }.takeLast(140).toList()
+        val lines = r.out.lineSequence().filter { it.isNotBlank() }.toList().takeLast(140)
         for (line in lines) emit(line)
         emit(if (r.ok) "✔ 恢复结束" else "✘ 恢复未完成（code=${r.code}）")
         return r.ok
