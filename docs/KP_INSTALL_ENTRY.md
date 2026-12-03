@@ -163,4 +163,46 @@ filesDir 副本保持不可执行也不再被调用。
 用 fastboot 刷回后重启。若当前 Root 来自 Magisk / KernelSU，直接覆盖 boot
 会替换原方案，风险自负。
 
+## 排错：修补成功但「导出失败：.../new-boot.img: open failed: EACCES」
+
+真机日志末尾：
+```
+- 完成：SuperKey 已写入内核，KPM 能力已就绪
+导出失败：/data/user/0/com.huijui.sunext.edition/files/kp/new-boot.img: open failed: EACCES (Permission denied)
+```
+
+### 定位：修补已经成功，错只在「导出」这一步
+
+`Repack completed: new-boot.img`、`已生成修补镜像`、`完成：SuperKey 已写入内核`
+三条都出现，说明解包 → KALLSYMS → 注入 → 重打包全部跑通，内核镜像本身没问题。
+UI 先 `File.isFile` / `length()`（**stat，不检查权限位**）拿到大小并提示成功，
+随后 `patched.copyTo(out)` 才真正 `open` 源文件读取，于是 EACCES。
+
+### 根因
+
+`kptools` 是 native ELF，`repack` 创建 `new-boot.img` 时可能给出不含读位的 mode
+（进程通过已打开的 fd 写完即退出，自身不依赖文件权限）。文件属主虽是 App UID，
+但 mode 无 `r` 时，App 再按路径 `open(O_RDONLY)` 会被 DAC 拒绝——
+这也解释了「能 stat 到长度却打不开读」的割裂现象。
+它和前两轮是两个独立问题：**W^X** 挡的是 execve kptools，
+**Argument list too long** 炸的是 KALLSYMS 检查，这次挡的是读产物。
+
+### 修复（双保险）
+
+1. `boot_patch.sh` 在 `repack` 之后 `chmod 0644 new-boot.img 2>/dev/null || true`；
+   顺带让脚本内 `flash_image` 的 `cat new-boot.img` 也能读到（刷写路径同样受益）。
+2. `KernelPatchBootPatcher.patch()` 成功后再 `setReadable(true, false)`，
+   并把产物复制到 App 自己创建的 `cacheDir/HuiJuiSU-patched-<target>.img`，
+   `PatchResult.patched` 改为返回这份副本，导出统一从副本读。
+   副本由 App 进程创建，权限确定，彻底绕开脚本工作目录里文件的权限不确定性；
+   若复制仍失败则明确报「修补已完成但产物无法读取」，不再伪装成导出失败。
+3. 安装页导出前 `out.parentFile?.mkdirs()`，失败文案补充「修补镜像本身已生成」。
+
+验证说明：本仓库沙盒的文件系统忽略权限位（`chmod 000` 后 `st_mode`
+仍为 `0777`），无法在本地精确复现 DAC 拒绝；但「`stat` 不检查 mode、
+`open` 检查 mode」是 POSIX 标准语义，与真机日志「能显示大小却 open EACCES」
+完全吻合。已做的本地检查：`sh -n` / `bash -n` 通过，Kotlin 改动点
+大括号平衡，脚本与 Kotlin 均确认包含 `chmod 0644` / `cacheDir` 副本逻辑；
+Kotlin 编译由两库 GitHub Actions 实际构建验证。
+
 

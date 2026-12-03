@@ -181,10 +181,35 @@ internal object KernelPatchBootPatcher {
         if (!result.success || !patched.isFile || patched.length() == 0L) {
             return PatchResult(false, "内核修补失败：${result.diagnostic ?: "退出码 ${result.exitCode}"}", log = output)
         }
+        // kptools 重打包产物可能不带读位：stat 可见长度，open 读却 EACCES。
+        // 脚本已 chmod 兜底；这里再复制到 App 自己创建的 cacheDir 副本，
+        // 导出统一从副本读，彻底绕开脚本工作目录里文件的权限不确定性。
+        runCatching {
+            patched.setReadable(true, false)
+            patched.setWritable(true, false)
+        }
+        val export = File(context.cacheDir, "HuiJuiSU-patched-${target.label}.img")
+        val copied = runCatching {
+            patched.inputStream().use { input ->
+                export.outputStream().use { out -> input.copyTo(out) }
+            }
+            export.setReadable(true, false)
+            export
+        }.getOrElse {
+            log("产物读取失败：${it.message}")
+            null
+        }
+        if (copied == null || !copied.isFile || copied.length() == 0L) {
+            return PatchResult(
+                false,
+                "修补已完成但产物无法读取（${patched.absolutePath}），请重新选择镜像再试",
+                log = output
+            )
+        }
         return PatchResult(
             ok = true,
-            message = "已生成 ${target.label} 修补镜像（${patched.length() / 1024} KB），请用 fastboot 刷入",
-            patched = patched,
+            message = "已生成 ${target.label} 修补镜像（${copied.length() / 1024} KB），请用 fastboot 刷入",
+            patched = copied,
             log = output
         )
     }

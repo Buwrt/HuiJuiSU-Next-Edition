@@ -96,6 +96,13 @@ echo "- 注入 KernelPatch 核心镜像（kpimg）"
 echo "- 重新打包启动镜像"
 "$KPTOOLS" repack "$BOOTIMAGE" || abort "重打包失败"
 
+# kptools 是 native ELF，重打包产物可能以不含读位的 mode 创建
+# （进程靠已打开的 fd 写完即退出，并不需要文件本身可读）。
+# App 侧 stat 能看到长度，但 File.copyTo / cat 打开源文件读取时会
+# 报 "open failed: EACCES (Permission denied)"。这里显式补读位，
+# 同时让脚本内 flash_image 的 cat 也能读到产物。
+chmod 0644 new-boot.img 2>/dev/null || true
+
 # 复用上面已落盘的内核信息，避免对 51MB 的 kernel.ori 再跑一次 -f。
 if ! grep -q 'CONFIG_KALLSYMS_ALL=y' "$INFO_FILE"; then
   echo "- 警告：内核未开启 CONFIG_KALLSYMS_ALL，可能无法正常启动"

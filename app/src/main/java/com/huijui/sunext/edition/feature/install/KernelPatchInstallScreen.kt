@@ -180,9 +180,12 @@ fun KernelPatchInstallScreen(
                                     val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
                                         ?: context.filesDir
                                     val out = File(dir, "HuiJuiSU-patched-${target.label}-${System.currentTimeMillis()}.img")
-                                    runCatching { patched.copyTo(out, overwrite = true) }
+                                    runCatching {
+                                        out.parentFile?.mkdirs()
+                                        patched.copyTo(out, overwrite = true)
+                                    }
                                         .onSuccess { emit("已导出：${out.absolutePath}") }
-                                        .onFailure { emit("导出失败：${it.message}") }
+                                        .onFailure { emit("导出失败：${it.message}。修补镜像本身已生成，请检查存储权限后重试") }
                                 }
                             }
                         }
