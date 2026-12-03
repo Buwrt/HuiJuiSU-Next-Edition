@@ -89,8 +89,8 @@ object SystemPatchManager {
     suspend fun status(context: Context): Status = withContext(Dispatchers.IO) {
         val bundled = bundledApd(context)
         val bHash = bundled?.let { sha256(it) }.orEmpty()
-        val kpVer = runCatching { KernelPatchBackend.kernelPatchVersion() }.getOrDefault(0L)
-        val su = runCatching { KernelPatchBackend.suPath() }.getOrDefault("")
+        val kpVer = try { KernelPatchBackend.kernelPatchVersion() } catch (_: Exception) { 0L }
+        val su = try { KernelPatchBackend.suPath() } catch (_: Exception) { "" }
         val mgr = managerVersion(context)
         if (bundled == null || bHash.isEmpty()) {
             return@withContext Status(
@@ -166,7 +166,9 @@ object SystemPatchManager {
             append("sha256sum '$APD_PATH'")
         }
         val r = RootExec.run(cmd, 90)
-        r.out.lineSequence().filter { it.isNotBlank() }.takeLast(30).forEach { emit(it) }
+        // Sequence 没有 takeLast；且 suspend emit 不能在 forEach 的普通 lambda 里调用
+        val lines = r.out.lineSequence().filter { it.isNotBlank() }.toList().takeLast(30)
+        for (line in lines) emit(line)
         if (!r.ok) {
             emit("✘ 安装命令未完成（code=${r.code}），请查看上方输出")
             return@withContext false
@@ -206,7 +208,8 @@ object SystemPatchManager {
             "'${BIN_FOLDER}resetprop' '${BIN_FOLDER}busybox' '${AP_FOLDER}version' && " +
             "test ! -e '$APD_PATH' && echo removed"
         val r = RootExec.run(cmd, 30)
-        r.out.lineSequence().filter { it.isNotBlank() }.takeLast(10).forEach { emit(it) }
+        val lines = r.out.lineSequence().filter { it.isNotBlank() }.toList().takeLast(10)
+        for (line in lines) emit(line)
         val ok = r.ok && r.out.contains("removed")
         emit(if (ok) "✔ APD 已移除；/data/adb/ap/su_path 等共享配置保留未动"
              else "✘ 卸载未完成（code=${r.code}），请查看上方输出")

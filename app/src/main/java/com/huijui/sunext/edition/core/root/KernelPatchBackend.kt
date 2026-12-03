@@ -215,12 +215,6 @@ internal object KernelPatchBackend {
         return KernelPatchNatives.suGetPath(key)
     }
 
-    /** 供首页信息卡展示：KernelPatch 内核补丁版本码（0 表示未认证）。 */
-    fun kernelPatchVersion(): Long {
-        val key = resolveKey() ?: return 0L
-        return KernelPatchNatives.version(key)
-    }
-
     fun resetSuPath(path: String): Long {
         val key = resolveKey() ?: return EINVAL
         val su = writeReady(key)
