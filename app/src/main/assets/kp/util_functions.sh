@@ -119,26 +119,83 @@ find_boot_image() {
   }
 }
 
+# 取块设备字节数。部分 ROM 的 toybox 没有 blockdev --getsize64，
+# 或 --getsize64 返回空 —— 旧版这时会静默跳过「产物是否放得进分区」检查，
+# 于是 dd 写到分区末尾失败却没人知道。这里三路兜底，拿不到就返回 0
+# 让调用方明确报「无法确定分区大小」，绝不假装检查过。
+part_size() {
+  local d="$1" n sz maj min blocks name rest
+  sz=$(blockdev --getsize64 "$d" 2>/dev/null)
+  n=${d##*/}
+  if [ -z "$sz" ] || [ "$sz" = "0" ]; then
+    if [ -r "/sys/class/block/$n/size" ]; then
+      sz=$(cat "/sys/class/block/$n/size" 2>/dev/null)
+      [ -n "$sz" ] && sz=$((sz * 512))
+    fi
+  fi
+  if [ -z "$sz" ] || [ "$sz" = "0" ]; then
+    if [ -r /proc/partitions ]; then
+      while read -r maj min blocks name rest; do
+        if [ "$name" = "$n" ]; then sz=$((blocks * 1024)); break; fi
+      done < /proc/partitions
+    fi
+  fi
+  echo "${sz:-0}"
+}
+
+# 写镜像到块设备。
+# 返回码：0 成功 / 2 分区只读 / 3 产物放不进分区 / 4 dd 写入失败 / 5 导出失败
+# 旧实现有 3 个致命问题，本轮全部修掉：
+#   1. `eval "$CMD1" | dd ...` 管道的退出码只取 dd，cat 解压失败被吞；
+#   2. dd 的 stderr 直接 2>/dev/null，写保护 / ENOSPC / 短写全看不见；
+#   3. 函数末尾无条件 `return 0`，dd 返回非 0 也照样报成功 —— 这正是
+#      「刷回成功 → 写后校验失败」却从来不报「刷写失败」的原因。
 flash_image() {
-  local CMD1
+  local src dd_err rc img_sz blk_sz blk_bs
   case "$1" in
-    *.gz) CMD1="gzip -d < '$1' 2>/dev/null" ;;
-    *)    CMD1="cat '$1'" ;;
+    *.gz)
+      src="$1.raw"
+      gzip -d < "$1" > "$src" 2>/dev/null || { echo "FLASH_FAIL=解压产物失败"; return 4; }
+      ;;
+    *) src="$1" ;;
   esac
-  if [ -b "$2" ]; then
-    local img_sz blk_sz blk_bs
-    img_sz=$(stat -c '%s' "$1" 2>/dev/null)
-    blk_sz=$(blockdev --getsize64 "$2" 2>/dev/null)
+  if [ -b "$2" ] || [ -c "$2" ]; then
+    img_sz=$(stat -c '%s' "$src" 2>/dev/null)
+    blk_sz=$(part_size "$2")
     blk_bs=$(blockdev --getbsz "$2" 2>/dev/null)
-    [ -n "$img_sz" ] && [ -n "$blk_sz" ] && [ "$img_sz" -gt "$blk_sz" ] && return 1
-    blockdev --setrw "$2" 2>/dev/null
-    [ "$(blockdev --getro "$2" 2>/dev/null)" = "1" ] && return 2
-    [ -z "$blk_bs" ] && blk_bs=4096
-    eval "$CMD1" | dd of="$2" bs="$blk_bs" iflag=fullblock conv=notrunc,fsync 2>/dev/null
+    if [ -z "$blk_bs" ] || [ "$blk_bs" = "0" ]; then blk_bs=4096; fi
+    if [ -z "$img_sz" ] || [ "$img_sz" -le 0 ]; then
+      echo "FLASH_FAIL=无法读取产物大小"; return 3
+    fi
+    if [ "$blk_sz" -le 0 ]; then
+      echo "FLASH_FAIL=无法确定分区大小（blockdev/sysfs/partitions 均未取到）"; return 3
+    fi
+    if [ "$img_sz" -gt "$blk_sz" ]; then
+      echo "FLASH_FAIL=产物 ${img_sz} 字节大于分区 ${blk_sz} 字节，禁止截断刷入"
+      return 3
+    fi
+    # 先尝试解除只读；setrw 在某些 toybox 上不存在，所以还要看 getro
+    blockdev --setrw "$2" 2>/dev/null || true
+    if [ "$(blockdev --getro "$2" 2>/dev/null)" = "1" ]; then
+      echo "FLASH_FAIL=分区仍为只读，拒绝刷写"; return 2
+    fi
+    # 不用管道：dd 的 stderr 与退出码都必须如实上报
+    dd_err=$(dd if="$src" of="$2" bs="$blk_bs" iflag=fullblock \
+      conv=notrunc,fsync 2>&1)
+    rc=$?
     sync
+    blockdev --flushbufs "$2" 2>/dev/null || true
+    echo "FLASH_DD_RC=$rc"
+    echo "FLASH_DD_BYTES=${img_sz}"
+    echo "FLASH_DD_PART=${blk_sz}"
+    [ -n "$dd_err" ] && \
+      echo "FLASH_DD_ERR=$(echo "$dd_err" | tail -n 2 | tr '\n' ' ')"
+    if [ "$rc" -ne 0 ]; then
+      echo "FLASH_FAIL=dd 写入失败（rc=$rc）"; return 4
+    fi
   else
     echo "- 目标不是块设备，按文件导出：$2"
-    eval "$CMD1" > "$2" 2>/dev/null || return 1
+    cat "$src" > "$2" 2>/dev/null || { echo "FLASH_FAIL=导出失败"; return 5; }
   fi
   return 0
 }

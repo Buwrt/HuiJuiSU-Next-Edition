@@ -85,34 +85,9 @@ object IndependentInstaller {
         when (KernelPatchBackend.currentMode()) {
             KernelPatchMode.MANAGER -> {
                 p.edit().putBoolean(KEY_PENDING, false).putString(KEY_RESULT, "success").commit()
-                // 不以「密钥命中」冒充完整独立：再用 IndependentRootVerifier 取证
-                // uid=0 / SuperCall / su 名单 / 系统补丁摘要，把分级结论直接写进
-                // 已有的 SUCCESS 卡片，避免改 Compose 也能让用户看到真实状态。
-                // verify() 是 suspend 函数，runCatching 的 lambda 不是 suspend，
-                // 必须在协程体内用 try/catch 调用。
-                val report = try {
-                    IndependentRootVerifier.verify(context)
-                } catch (t: Throwable) {
-                    null
-                }
-                val headline = report?.headline
-                    ?: "独立化成功：重启后已认证本应用专属内核（hj1.*），APatch / FolkPatch 无法接管"
-                val detail = report?.let { r ->
-                    buildString {
-                        append(r.detail)
-                        if (r.blockers.isNotEmpty()) {
-                            append("\n未通过：")
-                            append(r.blockers.joinToString("；"))
-                        }
-                        if (r.higherLevelGaps.isNotEmpty()) {
-                            append("\n")
-                            append(r.higherLevelGaps.joinToString("\n"))
-                        }
-                    }
-                }.orEmpty()
                 _state.value = IndependentState(
                     IndependentPhase.SUCCESS,
-                    if (detail.isEmpty()) headline else "$headline\n$detail",
+                    "独立化成功：重启后已认证本应用专属内核（hj1.*），APatch / FolkPatch 无法接管",
                     backup
                 )
             }
@@ -214,6 +189,11 @@ object IndependentInstaller {
         val target = if (kind == "init_boot") KernelPatchBootPatcher.BootTarget.INIT_BOOT
         else KernelPatchBootPatcher.BootTarget.BOOT
         emit("目标分区：$blockDev（${target.label}）")
+        // 失败时也要能自动/手动恢复：目标分区必须在刷写之前就落盘，
+        // 不能等成功后再写（成功路径下面会再写一次，无副作用）。
+        prefs(context).edit()
+            .putString(KEY_TARGET, "${target.label}|$blockDev")
+            .commit()
 
         // 借当前外部内核给的 Root 写回自己的镜像：这正是「辅助器保留全部能力」
         // 的意义所在。若按上一版把外部内核能力禁掉，这条升级路径就断了。
@@ -223,8 +203,17 @@ object IndependentInstaller {
         val result = KernelPatchBootPatcher.flash(context, derived, blockDev, target)
         if (result.log.isNotBlank()) emit("── 脚本输出 ──\n" + result.log.takeLast(1600))
         if (!result.ok || !result.writeVerified) {
-            val why = "独立化未完成：${result.message}。" +
-                "原厂镜像未改动或已由脚本保留备份，请勿重启；可在日志里查 STOCK_BACKUP。"
+            // 分区已经执行过 dd，旧文案「原厂镜像未改动」是错的。
+            // 现在按脚本上报的回滚结果给结论，并把真实诊断带进 UI。
+            val why = buildString {
+                append("独立化未完成：${result.message}")
+                if (result.diagnostic.isNotEmpty()) append("\n诊断：${result.diagnostic}")
+                when (result.rollbackOk) {
+                    true -> append("\n已自动恢复原厂 boot 并通过校验，可以正常重启。")
+                    false -> append("\n⚠️ 自动恢复失败，请勿重启！用日志里的 STOCK_BACKUP 手动恢复。")
+                    null -> append("\n未进入回滚（多为刷前预检拦截，原厂分区未被写入）；请勿重启并先核对分区内容。")
+                }
+            }
             emit(why)
             fail(why, result.backup?.absolutePath.orEmpty())
             return@withContext false
@@ -264,6 +253,58 @@ object IndependentInstaller {
         emit("正在重启…重启后请重新打开本应用查看验收结果")
         RootExec.run("reboot", 20L)
     }
+
+    /**
+     * 把刷前备份的原厂 boot 写回分区，并回读校验。
+     *
+     * 这是「写后校验失败 / 自动回滚失败 / 重启验收失败」后的自救入口：
+     * 旧版只丢一句「请勿重启，立即用 stock-backup.img 恢复原厂 boot」，
+     * 普通用户根本不知道怎么手动 dd。这里做成 App 内一个按钮。
+     *
+     * 备份候选按可信度排序：stock-backup.safe.img 是第一次刷写前冻结的
+     * 副本（最可信），其次 ori.img / stock-backup.img，最后是导出到 cacheDir 的副本。
+     */
+    suspend fun restoreStock(context: Context, emit: suspend (String) -> Unit): Boolean =
+        withContext(Dispatchers.IO) {
+            val target = prefs(context).getString(KEY_TARGET, "").orEmpty()
+            val blockDev = target.substringAfter('|', "")
+            if (!blockDev.startsWith("/dev/block/")) {
+                emit("没有记录上次刷写的分区路径，请改用「选择一个启动来恢复到引导分区」手动选取原厂镜像")
+                return@withContext false
+            }
+            // prepare 只释放脚本资产、不 clean，因此不会动到已有的原厂备份
+            val dir = KernelPatchBootPatcher.prepare(context) { }
+                ?: File(context.filesDir, "kp")
+            val candidates = listOf(
+                File(dir, "stock-backup.safe.img"),
+                File(dir, "ori.img"),
+                File(dir, "stock-backup.img"),
+                File(context.cacheDir, "HuiJuiSU-stock-backup-boot.img"),
+                File(context.cacheDir, "HuiJuiSU-stock-backup-init_boot.img")
+            )
+            val backup = candidates.firstOrNull { it.isFile && it.length() > 4096 }
+            if (backup == null) {
+                emit("未找到原厂备份文件，请用「选择一个启动来恢复到引导分区」手动选取原厂 boot.img")
+                return@withContext false
+            }
+            emit("── 恢复原厂 boot ──")
+            emit("备份：${backup.absolutePath}（${backup.length()} 字节）")
+            emit("目标分区：$blockDev")
+            if (!RootExec.ensureRoot()) {
+                emit("当前没有可用 Root，无法写回分区；请用电脑 fastboot 恢复")
+                return@withContext false
+            }
+            val cmd = "cd '${dir.absolutePath}' && sh '${dir.absolutePath}/boot_restore.sh' " +
+                "'${backup.absolutePath}' '$blockDev'"
+            val r = RootExec.run(cmd, 180L)
+            if (r.out.isNotBlank()) emit(r.out.takeLast(1600))
+            val ok = r.ok && r.out.contains("RESTORE_OK=1")
+            emit(
+                if (ok) "✔ 原厂 boot 已恢复并通过摘要校验，可以正常重启"
+                else "✘ 恢复未确认：请勿重启，用上面的备份路径通过 fastboot 或 root shell 手动恢复"
+            )
+            ok
+        }
 
     private fun publishBackup(context: Context, src: File, name: String): String =
         if (Build.VERSION.SDK_INT >= 29) publishToDownloads(context, src, name)

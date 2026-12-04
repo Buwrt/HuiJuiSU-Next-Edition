@@ -318,6 +318,21 @@ fun KernelPatchInstallScreen(
         }
     }
 
+    /** 独立化失败后的自救：把刷前备份的原厂 boot 写回分区并回读校验。 */
+    fun runRestore() {
+        if (isRunning) return
+        scope.launch {
+            isRunning = true
+            try {
+                withContext(Dispatchers.IO) { IndependentInstaller.restoreStock(context, emit) }
+            } catch (failure: Exception) {
+                emit("恢复异常：${failure.javaClass.simpleName}: ${failure.message}")
+            } finally {
+                isRunning = false
+            }
+        }
+    }
+
     HuiFrostedScaffold(
         topBar = {
             Column {
@@ -530,6 +545,28 @@ fun KernelPatchInstallScreen(
                                         )
                                     }
                                 }
+                            }
+                            // 三类失败态都给自救入口。旧版只写一句「请勿重启，
+                            // 立即用 stock-backup.img 恢复」，用户根本无从下手。
+                            if (independentState.phase == IndependentPhase.FAILED ||
+                                independentState.phase == IndependentPhase.FAILED_EXTERNAL ||
+                                independentState.phase == IndependentPhase.FAILED_OFFLINE
+                            ) {
+                                OutlinedButton(
+                                    onClick = { runRestore() },
+                                    enabled = !isRunning,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    ZakoText(
+                                        if (isRunning) "正在执行…" else "恢复原厂 boot（写回刷前备份）",
+                                        color = Color(0xFF00E5FF), fontSize = 12.sp
+                                    )
+                                }
+                                ZakoText(
+                                    "仅在提示「请勿重启」或重启后验收失败时使用；会写回刷前备份并回读校验，" +
+                                        "日志里的 RESTORE_OK=1 才代表可以安全重启。",
+                                    color = Color.White.huiTertiary, fontSize = 10.sp, lineHeight = 15.sp
+                                )
                             }
                         }
                     }

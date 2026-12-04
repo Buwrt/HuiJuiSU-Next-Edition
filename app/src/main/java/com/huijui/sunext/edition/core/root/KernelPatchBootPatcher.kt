@@ -20,6 +20,19 @@ import java.io.File
  */
 internal object KernelPatchBootPatcher {
 
+    /** 脚本写入日志的机器可读标记，按出现顺序提取用于 UI 精确排错。 */
+    private val DIAG_MARKERS = listOf(
+        "IMG_SZ", "PART_SZ", "BACKUP_SZ", "FLASH_DD_RC", "FLASH_DD_BYTES",
+        "FLASH_DD_PART", "FLASH_DD_ERR", "FLASH_FAIL", "HEAD_REF", "HEAD_DEV",
+        "TAIL_REF", "TAIL_DEV", "FAIL_REASON", "ROLLBACK_HEAD_REF",
+        "ROLLBACK_HEAD_DEV", "STOCK_BACKUP"
+    )
+
+    private fun marker(out: String, key: String): String? = out.lineSequence()
+        .firstOrNull { it.startsWith("$key=") }
+        ?.substringAfter('=')?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
     enum class BootTarget(val label: String) {
         BOOT("boot"),
         INIT_BOOT("init_boot")
@@ -32,19 +45,27 @@ internal object KernelPatchBootPatcher {
         val log: String = "",
         /** 一键独立化时导出的原厂镜像备份，供刷失败 / 无法启动时恢复。 */
         val backup: File? = null,
-        /** 分区头部与产物校验一致，确认镜像真的落盘。 */
-        val writeVerified: Boolean = false
+        /** 分区头部与产物末块校验一致，确认镜像真的落盘。 */
+        val writeVerified: Boolean = false,
+        /** 写后校验失败时是否已自动把原厂 boot 写回并校验通过；null = 未进入回滚（预检就停了）。 */
+        val rollbackOk: Boolean? = null,
+        /** 从脚本标记提取的真实诊断（产物/分区大小、dd rc、两侧摘要等）。 */
+        val diagnostic: String = ""
     )
 
     private val ASSETS = listOf(
         "kptools", "kpimg",
-        "boot_patch.sh", "boot_unpatch.sh", "boot_extract.sh", "util_functions.sh"
+        "boot_patch.sh", "boot_unpatch.sh", "boot_extract.sh",
+        "boot_restore.sh", "util_functions.sh"
     )
 
+    // 注意：stock-backup.img / stock-backup.safe.img / ori.img 故意**不**进清理清单。
+    // 一键独立化失败后分区可能已被写了一半，用户重试时脚本开头读到的
+    // 「备份」就不再是原厂镜像了；必须永久保留第一次那份救命文件。
     private val WORK_ARTIFACTS = listOf(
         "kernel", "kernel.ori", "kernel.unpatched", "kernel_dtb",
-        "ramdisk.cpio", "new-boot.img", "ori.img", "unpack", "verify",
-        "kallsyms.info", "stock-backup.img"
+        "ramdisk.cpio", "new-boot.img", "unpack", "verify",
+        "kallsyms.info"
     )
 
     /**
@@ -113,7 +134,7 @@ internal object KernelPatchBootPatcher {
             log("kptools 无法设置可执行权限：${kptools.absolutePath}")
             return null
         }
-        for (name in listOf("boot_patch.sh", "boot_unpatch.sh", "boot_extract.sh")) {
+        for (name in listOf("boot_patch.sh", "boot_unpatch.sh", "boot_extract.sh", "boot_restore.sh")) {
             File(dir, name).setExecutable(true, true)
         }
         return dir
@@ -237,20 +258,51 @@ internal object KernelPatchBootPatcher {
             ?: return PatchResult(false, "内核资产缺失，无法刷写")
         clean(dir)
 
+        // 冻结「第一次」刷写前的原厂镜像：失败后若用户直接重试，脚本开头的
+        // 备份读到的已是被写过一次的分区，不能再当作原厂。这份副本永不覆盖。
+        runCatching {
+            val latest = File(dir, "stock-backup.img")
+            val safe = File(dir, "stock-backup.safe.img")
+            if (latest.isFile && latest.length() > 4096 && !safe.isFile) {
+                latest.copyTo(safe, overwrite = false)
+                log("已冻结首次原厂备份副本：${safe.absolutePath}")
+            }
+        }.onFailure { log("冻结原厂备份副本失败：${it.message}") }
+
         val cmd = "cd '${dir.absolutePath}' && sh '${dir.absolutePath}/boot_patch.sh' " +
             "'$superKey' '$blockDev' true"
         val result = RootExec.run(cmd, 180L)
         log(result.out)
-        // 脚本会在 flash 分支做「刷前备份 + 写后头部摘要校验」，只有
-        // WRITE_VERIFIED=1 才算真的写进分区。dd 返回 0 但内容没落盘
-        // （只读分区 / AVB 回滚 / 缓存）时会明确 abort，不能当成成功。
+        // 脚本会在 flash 分支做「刷前备份 + 容量预检 + dd rc 上报 + 首尾双段
+        // 摘要校验 + 校验失败自动回滚」。只有 WRITE_VERIFIED=1 才算真的写进分区。
         val verified = result.out.contains("WRITE_VERIFIED=1")
+        val rollbackOk = when {
+            result.out.contains("ROLLBACK_OK=1") -> true
+            result.out.contains("ROLLBACK_FAILED=1") -> false
+            else -> null
+        }
+        val diagnostic = DIAG_MARKERS.mapNotNull { k -> marker(result.out, k)?.let { "$k=$it" } }
+            .joinToString(" · ")
         if (!result.ok || !verified) {
-            val why = if (result.ok) "脚本未通过写后校验，可能刷错分区或分区只读" else "退出码 ${result.code}"
+            val why = buildString {
+                append("刷写未确认生效（")
+                append(if (result.ok) "脚本未通过写后校验" else "退出码 ${result.code}")
+                append("）")
+                marker(result.out, "FLASH_FAIL")?.let { append("：$it") }
+                marker(result.out, "FAIL_REASON")?.let { append("；$it") }
+                append("。")
+                when (rollbackOk) {
+                    true -> append("已自动恢复原厂 boot 并通过校验，可以正常重启。")
+                    false -> append("⚠️ 自动恢复失败，请勿重启，用日志里的 STOCK_BACKUP 手动恢复。")
+                    null -> append("未进入回滚（多为刷前预检拦截，原厂分区未被写入）；请勿重启并先核对分区内容。")
+                }
+            }
             return PatchResult(
                 false,
-                "刷写未确认生效（$why），请勿重启；用日志里的 STOCK_BACKUP 恢复原厂 boot",
-                log = result.out
+                why,
+                log = result.out,
+                rollbackOk = rollbackOk,
+                diagnostic = diagnostic
             )
         }
         val backup = runCatching {

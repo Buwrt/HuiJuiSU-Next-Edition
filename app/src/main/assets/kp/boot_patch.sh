@@ -115,12 +115,13 @@ fi
 # 这里显式放开，避免"修补成功但导出失败"。
 chmod 644 new-boot.img 2>/dev/null || true
 
-# 取文件前 4KB 的摘要。只比头部即可判定「是否真的写进分区」，
-# 避免整镜像读取；md5sum 为主，老 toybox 无 md5sum 时回退 cksum。
-hash_head() {
+# 取文件 / 块设备第 N 个 4096 字节块的摘要。
+# 只比头部不足以发现「只写进了一半」：刷写校验同时比头部与产物覆盖范围的末块。
+# md5sum 为主，老 toybox 无 md5sum 时回退 cksum。
+hash_at() {
   local h
-  h=$(dd if="$1" bs=4096 count=1 2>/dev/null | md5sum 2>/dev/null | cut -d' ' -f1)
-  [ -n "$h" ] || h=$(dd if="$1" bs=4096 count=1 2>/dev/null | cksum 2>/dev/null | cut -d' ' -f1)
+  h=$(dd if="$1" bs=4096 skip="$2" count=1 2>/dev/null | md5sum 2>/dev/null | cut -d' ' -f1)
+  [ -n "$h" ] || h=$(dd if="$1" bs=4096 skip="$2" count=1 2>/dev/null | cksum 2>/dev/null | cut -d' ' -f1)
   echo "$h"
 }
 
@@ -136,17 +137,82 @@ if [ "$FLASH_TO_DEVICE" = "true" ]; then
   chmod 644 stock-backup.img 2>/dev/null || true
   echo "STOCK_BACKUP=$PWD/stock-backup.img"
 
-  echo "- 刷回 $BOOTIMAGE"
-  flash_image new-boot.img "$BOOTIMAGE" || abort "刷写失败，请用 stock-backup.img 恢复原厂 boot"
+  # ---------- 刷前容量预检 ----------
+  # 日志里 vbmeta_offset 后移（shift=-712704）就是 kptools 重打包把镜像放大了。
+  # 产物一旦超过 boot 分区，dd 会写超界；旧版取不到分区大小就跳过检查，
+  # 错误还被 flash_image 吞掉，最后只表现为「写后校验失败」。这里必须先挡住。
+  _img_sz=$(stat -c '%s' new-boot.img 2>/dev/null)
+  _part_sz=$(part_size "$BOOTIMAGE")
+  echo "IMG_SZ=${_img_sz:-0}"
+  echo "PART_SZ=${_part_sz:-0}"
+  echo "BACKUP_SZ=$(stat -c '%s' stock-backup.img 2>/dev/null)"
+  [ -n "$_img_sz" ] && [ "$_img_sz" -gt 0 ] || \
+    abort "产物大小无法读取，已停止刷写（原厂分区未被写入）"
+  [ "$_part_sz" -gt 0 ] || \
+    abort "无法确定 boot 分区大小，已停止刷写（原厂分区未被写入；请改用导出 + fastboot）"
+  [ "$_img_sz" -le "$_part_sz" ] || \
+    abort "修补产物 ${_img_sz} 字节大于 boot 分区 ${_part_sz} 字节（kptools 重打包放大了镜像、AVB footer 被后移），已拒绝刷写；原厂分区未被写入。请导出后用 fastboot 刷入，或先确认分区容量。"
 
-  # 写后校验：dd 返回 0 不代表内容落盘（只读分区 / AVB / 缓存都可能骗过）。
-  # 比对分区头部与产物头部，不一致就明确报错，绝不假装成功让用户去重启。
-  echo "- 写后校验分区内容"
-  _ref=$(hash_head new-boot.img)
-  _dev=$(hash_head "$BOOTIMAGE")
-  [ -n "$_ref" ] && [ "$_ref" = "$_dev" ] || \
-    abort "写后校验失败：分区内容与产物不一致，请勿重启，立即用 stock-backup.img 恢复原厂 boot"
-  echo "- 写后校验通过（分区头部摘要一致）"
+  # ---------- 校验失败时自动回滚 ----------
+  # 旧版只丢一句「请勿重启，立即用 stock-backup.img 恢复原厂 boot」，
+  # 但此时分区可能已被写了一半，让用户手动 dd 既不现实也不安全。
+  # 现在立刻写回刚备份的原厂镜像并再次校验，用 ROLLBACK_OK / ROLLBACK_FAILED 明确上报。
+  rollback_and_exit() {
+    echo "- 写后校验未通过，开始自动恢复原厂 boot"
+    echo "FAIL_REASON=$1"
+    sync
+    blockdev --flushbufs "$BOOTIMAGE" 2>/dev/null || true
+    if flash_image stock-backup.img "$BOOTIMAGE"; then
+      sync
+      blockdev --flushbufs "$BOOTIMAGE" 2>/dev/null || true
+      _bak=$(hash_at stock-backup.img 0)
+      _now=$(hash_at "$BOOTIMAGE" 0)
+      echo "ROLLBACK_HEAD_REF=$_bak"
+      echo "ROLLBACK_HEAD_DEV=$_now"
+      if [ -n "$_bak" ] && [ "$_bak" = "$_now" ]; then
+        echo "ROLLBACK_OK=1"
+        echo "- 已恢复原厂 boot 并通过校验，可以正常重启"
+      else
+        echo "ROLLBACK_FAILED=1"
+        echo "- 自动恢复校验失败：请勿重启！用 STOCK_BACKUP 手动恢复"
+      fi
+    else
+      echo "ROLLBACK_FAILED=1"
+      echo "- 自动恢复写入失败：请勿重启！用 STOCK_BACKUP 手动恢复"
+    fi
+    echo "WRITE_VERIFIED=0"
+    exit 1
+  }
+
+  echo "- 刷回 $BOOTIMAGE"
+  if ! flash_image new-boot.img "$BOOTIMAGE"; then
+    rollback_and_exit "dd 刷写未成功（详见 FLASH_DD_RC / FLASH_FAIL）"
+  fi
+  sync
+  blockdev --flushbufs "$BOOTIMAGE" 2>/dev/null || true
+  # 部分内核刷完立刻读会命中旧缓存；丢弃块设备缓存后短等再读
+  sleep 1
+
+  echo "- 写后校验分区内容（头部 + 产物末块）"
+  _tail_blk=$((_img_sz / 4096 - 1))
+  [ "$_tail_blk" -lt 0 ] && _tail_blk=0
+  _ref=$(hash_at new-boot.img 0)
+  _dev=$(hash_at "$BOOTIMAGE" 0)
+  echo "HEAD_REF=$_ref"
+  echo "HEAD_DEV=$_dev"
+  _ok=1
+  [ -n "$_ref" ] && [ "$_ref" = "$_dev" ] || _ok=0
+  if [ "$_ok" = "1" ] && [ "$_tail_blk" -gt 0 ]; then
+    _tref=$(hash_at new-boot.img "$_tail_blk")
+    _tdev=$(hash_at "$BOOTIMAGE" "$_tail_blk")
+    echo "TAIL_REF=$_tref"
+    echo "TAIL_DEV=$_tdev"
+    [ -n "$_tref" ] && [ "$_tref" = "$_tdev" ] || _ok=0
+  fi
+  if [ "$_ok" != "1" ]; then
+    rollback_and_exit "分区内容与修补产物不一致（HEAD_REF/HEAD_DEV 或 TAIL_REF/TAIL_DEV 不同）"
+  fi
+  echo "- 写后校验通过（头部与产物末块摘要一致）"
   echo "WRITE_VERIFIED=1"
   echo "- 刷写完成，必须重启后才会生效"
 else
