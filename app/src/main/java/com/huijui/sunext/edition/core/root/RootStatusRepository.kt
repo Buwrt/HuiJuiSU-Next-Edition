@@ -235,7 +235,9 @@ object RootStatusRepository {
     ): String = when (kind) {
         HuiEngine.KERNEL_PATCH, HuiEngine.KERNEL_PATCH_COMPANION -> buildString {
             val mode = engine.kernelPatchMode
-            append(mode.publicLabel).append(" · KernelPatch 内核在线 · 补丁 0.13.9 · SuperCall 认证通过")
+            append(mode.publicLabel)
+                .append(if (mode.isManager) " · 本应用专属内核在线" else " · 外部内核在线")
+                .append(" · 补丁 0.13.9 · SuperCall 认证通过")
             // sc_kp_ver 返回内核补丁版本码（FolkPatch 首页「版本: xxxxx」同款）
             val v = engine.kernelPatchVersion
             if (v > 0) append(" · 版本码 $v")

@@ -21,7 +21,7 @@ internal fun assessHomeReadiness(
     val mode = KernelPatchBackend.currentMode()
     val modeTag = when (mode) {
         KernelPatchMode.MANAGER -> "管理器 · "
-        KernelPatchMode.COMPANION -> "内核 · "
+        KernelPatchMode.COMPANION -> "辅助器 · "
         KernelPatchMode.OFFLINE -> ""
     }
     val policyLabel = when {
@@ -50,11 +50,11 @@ internal fun assessHomeReadiness(
                 "当前内核由本应用修补并刷入，专属密钥已隔离。超级用户授权、KPM 内核模块、内核级 Root 全部由本应用自己提供；APatch / FolkPatch 认证不过这份镜像。",
                 HomeNextStep.KPM, "管理内核模块"
             )
-        // 外部内核：统一按安装 / 修补引导，不强调身份标签
+        // 外部内核：能力全部开放，但必须如实标注为辅助器，不能伪装成独立 Root 管理器
         status is HuiRootStatus.Working && health.isVerified && mode == KernelPatchMode.COMPANION ->
             guidance(
-                "KernelPatch 内核已就绪 · 可独立安装",
-                "当前为 KernelPatch 内核，超级用户与 KPM 均可用。点下方按钮进「安装」页完成修补并安装：自动备份、写后校验、重启后自动验收身份，不需要电脑 fastboot，即可独立获取 Root。",
+                "外部内核在线 · 当前为辅助器形态",
+                "Root 由 APatch / FolkPatch 修补的外部 KernelPatch 内核提供；本应用可读写 su 名单与管理 KPM，但授权名单与其同域。点下方按钮进「安装」页用本应用重新修补并刷入 boot：自动备份、写后校验、重启后自动验收身份，即可成为独立的内核级 Root 管理器。",
                 HomeNextStep.CHECK_ROOT, "去修补 / 安装"
             )
         !plan.rootCommandsReady -> guidance("尚未取得内核级 Root", "点下方按钮进入 KernelPatch 修补/安装：选原厂 boot 或 init_boot，导出后刷回重启即可获得 Root。外观备份与本地诊断无需 Root。", HomeNextStep.CHECK_ROOT, "去修补 / 安装")

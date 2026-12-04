@@ -88,8 +88,15 @@ object RootManagerDetector {
     }
 
     private suspend fun doDetect(): RootManager {
-        // 主通道：KernelPatch SuperCall 就绪即认定为本管理器（APatch 血统）。
-        if (KernelPatchBackend.isReady()) return RootManager.HUIJUI
+        // 主通道：只有 MANAGER（内核由本应用修补并刷入、命中 hj1.* 专属密钥）
+        // 才能认定为本管理器。COMPANION 是借 APatch / FolkPatch 的内核运行，
+        // 必须继续按证据分类，绝不把「SuperCall 认证通过」等同于「Root 由本应用提供」。
+        val mode = KernelPatchBackend.currentMode()
+        if (mode == KernelPatchMode.MANAGER) return RootManager.HUIJUI
+        if (mode == KernelPatchMode.COMPANION) {
+            val detected = classify(snapshot())
+            return if (detected == RootManager.HUIJUI) RootManager.UNKNOWN else detected
+        }
         // 兼容回退：HUI LKM 历史通道，非上游、非 Root 提供者。
         val probe = HuijuiKernel.ping()
         if (probe.alive && probe.info?.callerManager == true && probe.info.bound) {

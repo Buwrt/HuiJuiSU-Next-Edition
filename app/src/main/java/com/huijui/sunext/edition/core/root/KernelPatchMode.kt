@@ -23,9 +23,9 @@ enum class KernelPatchMode(
     val label: String,
     val short: String,
     val banner: String,
-    /** 首页 / 安装页 / 授权页对外展示用：统一按「安装 · 修补」引导，不强调辅助器字样 */
+    /** 首页 / 安装页 / 授权页对外展示用：与诊断文案一致，明确标注运行形态 */
     val publicLabel: String,
-    /** 功能页来源说明：中性表述，不出现「辅助器」 */
+    /** 功能页来源说明：明确标注 Root 提供者与是否为本应用专属内核 */
     val publicBanner: String
 ) {
     MANAGER(
@@ -33,9 +33,9 @@ enum class KernelPatchMode(
         short = "本管理器内核 · 专属密钥已隔离",
         banner = "Root 管理器模式 · 当前内核由本应用修补并刷入，专属密钥已隔离；" +
             "Root 授权与 KPM 均由本应用自己的内核提供，APatch / FolkPatch 无法认证这份镜像。",
-        publicLabel = "Root 管理器",
+        publicLabel = "内核级 Root 管理器",
         publicBanner = "当前内核由本应用修补并刷入，专属密钥已隔离；" +
-            "Root 授权与 KPM 均由本应用自己的内核提供，APatch / FolkPatch 无法认证这份镜像。"
+            "内核级 Root、超级用户授权与 KPM 均由本应用自己的内核提供，APatch / FolkPatch 无法认证这份镜像。"
     ),
 
     COMPANION(
@@ -44,9 +44,10 @@ enum class KernelPatchMode(
         banner = "辅助器模式 · 当前内核由 APatch / FolkPatch 等外部管理器修补。" +
             "应用授权与 KPM 全部能力已开放，但能力来自该内核、名单与其同域，可能受其实现限制；" +
             "要成为独立的 Root 管理器，请用本应用重新修补并刷入 boot。",
-        publicLabel = "KernelPatch 内核",
-        publicBanner = "KernelPatch 内核在线 · 应用授权与 KPM 全部可用。" +
-            "要独立获取 Root，请在「安装」页完成修补并安装、重启后自动验收。"
+        publicLabel = "外部内核 · 辅助器",
+        publicBanner = "当前由 APatch / FolkPatch 等外部内核提供 KernelPatch 能力，本应用处于辅助器形态；" +
+            "超级用户授权与 KPM 全部可用，但授权名单与该内核同域。要成为独立的内核级 Root 管理器，" +
+            "请在「安装」页用本应用重新修补并刷入 boot、重启后自动验收身份。"
     ),
 
     OFFLINE(

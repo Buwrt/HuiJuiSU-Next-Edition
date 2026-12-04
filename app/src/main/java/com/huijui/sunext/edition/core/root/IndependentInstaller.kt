@@ -85,9 +85,34 @@ object IndependentInstaller {
         when (KernelPatchBackend.currentMode()) {
             KernelPatchMode.MANAGER -> {
                 p.edit().putBoolean(KEY_PENDING, false).putString(KEY_RESULT, "success").commit()
+                // 不以「密钥命中」冒充完整独立：再用 IndependentRootVerifier 取证
+                // uid=0 / SuperCall / su 名单 / 系统补丁摘要，把分级结论直接写进
+                // 已有的 SUCCESS 卡片，避免改 Compose 也能让用户看到真实状态。
+                // verify() 是 suspend 函数，runCatching 的 lambda 不是 suspend，
+                // 必须在协程体内用 try/catch 调用。
+                val report = try {
+                    IndependentRootVerifier.verify(context)
+                } catch (t: Throwable) {
+                    null
+                }
+                val headline = report?.headline
+                    ?: "独立化成功：重启后已认证本应用专属内核（hj1.*），APatch / FolkPatch 无法接管"
+                val detail = report?.let { r ->
+                    buildString {
+                        append(r.detail)
+                        if (r.blockers.isNotEmpty()) {
+                            append("\n未通过：")
+                            append(r.blockers.joinToString("；"))
+                        }
+                        if (r.higherLevelGaps.isNotEmpty()) {
+                            append("\n")
+                            append(r.higherLevelGaps.joinToString("\n"))
+                        }
+                    }
+                }.orEmpty()
                 _state.value = IndependentState(
                     IndependentPhase.SUCCESS,
-                    "独立化成功：重启后已认证本应用专属内核（hj1.*），APatch / FolkPatch 无法接管",
+                    if (detail.isEmpty()) headline else "$headline\n$detail",
                     backup
                 )
             }

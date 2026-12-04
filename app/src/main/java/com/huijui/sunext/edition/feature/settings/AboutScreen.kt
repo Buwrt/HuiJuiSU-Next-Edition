@@ -149,8 +149,10 @@ fun AboutScreen(onBack: () -> Unit) {
                     color = Color.White.huiSecondary, fontSize = 11.sp, lineHeight = 17.sp
                 )
                 ZakoText(
-                    "界面与主题设置可独立使用。需要额外权限或设备接口的操作，受当前运行环境限制；" +
-                        "管理器界面本身不代表已获得 Root。",
+                    "本应用是 KernelPatch / APatch 血统的内核级 Root 管理器：Root 由刷入的 " +
+                        "kpimg 在内核态提供，经 SuperCall 认证后管理内核 su 授权名单与 KPM。" +
+                        "界面与主题设置可独立使用；安装 APK 本身不会取得 Root，" +
+                        "当前是否已获得内核级 Root 以首页的 SuperCall 回读状态为准。",
                     color = Color.White.huiSecondary, fontSize = 11.sp, lineHeight = 17.sp
                 )
             }

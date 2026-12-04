@@ -650,9 +650,10 @@ private fun subtitled(status: HuiRootStatus): String = when (status) {
     is HuiRootStatus.Working -> when (status.engine) {
         // 管理器形态：展示版本 / SuperCall / KPM 详情
         HuiEngine.KERNEL_PATCH -> status.detail
-        // 外部内核：统一按「安装 / 修补」引导，不强调身份标签
+        // 外部内核：能力全部开放，但身份是辅助器，必须如实标注
         HuiEngine.KERNEL_PATCH_COMPANION ->
-            "${status.detail}\n要独立获取 Root：进「安装」页完成修补并安装（自动备份 + 原地刷写 + 写后校验 + 重启验收），无需电脑 fastboot"
+            "${status.detail}\n当前 Root 由外部内核提供（辅助器形态）；要成为独立的内核级 Root 管理器：" +
+                "进「安装」页用本应用重新修补并安装（自动备份 + 原地刷写 + 写后校验 + 重启验收）"
         HuiEngine.HUI_STALE ->
             "${status.detail} · KernelPatch 未激活或 SuperKey 不匹配；" +
                 "请在「修补 / 安装」填入刷入时用的同一 SuperKey 后点右上角刷新，" +

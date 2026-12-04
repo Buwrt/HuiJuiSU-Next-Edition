@@ -1,17 +1,21 @@
 # Hypriv
 
-Android Root 环境管理与系统工具箱 · HuiJuiSU Next Edition
+内核级 Root 管理器与系统工具箱 · HuiJuiSU Next Edition
 
-Hypriv 是使用 Kotlin、Jetpack Compose 和 Material 3 构建的 Android 管理器，将 Root 状态检查、模块管理、系统工具、外观配置和本地诊断整合在统一的玻璃界面中。工程名与包名保留原有标识，应用显示名称为 **Hypriv**。
+Hypriv 是使用 Kotlin、Jetpack Compose 和 Material 3 构建的 Android 内核级 Root 管理器，将内核 Root 状态与 SuperCall 认证、超级用户授权、KPM 内核模块管理、启动镜像修补、系统工具、外观配置和本地诊断整合在统一的玻璃界面中。工程名与包名保留原有标识，应用显示名称为 **Hypriv**。
 
-**当前状态：开发与设备验收阶段。** 安装管理器本身不会取得 Root，也不会自动替换 Magisk、KernelSU 或 APatch。仓库现有 HUI 内核模块提供状态与 CPU 亲和性接口，`root_provider: none`；模块心跳不等于应用已获 Root。尚无本轮真机 Root、后端迁移、内核加载或刷机成功的验收结论。
+**当前定位：基于 KernelPatch / APatch 血统的内核级 Root 管理器（开发与真机验收阶段）。** Root 由注入原厂 `boot`（或少数设备的 `init_boot`）内核镜像的 `kpimg` 在内核态提供；管理器经 `SuperCall(syscall 45)` + 用户 SuperKey 认证，直接读写内核 su allow list、管理 KPM 内核补丁模块、执行内核级隐藏。安装 APK 本身不会取得 Root，需先在本应用「修补 / 安装」页生成并刷回修补后的启动镜像、重启并完成 SuperCall 验收。
+
+运行形态由 `KernelPatchMode` 统一判定，是全项目唯一的身份入口：`MANAGER`（内核由本应用修补并刷入，专属派生密钥隔离，完整的独立内核级 Root 管理器）、`COMPANION`（外部 APatch / FolkPatch 修补的内核，能力全部开放但如实标注为辅助器）、`OFFLINE`（SuperCall 未认证）。仓库内 `kernel/` 的 HUI LKM 与 `assets/exploit/*.ko` 是历史资产，仅提供 `status` / `affinity`，其 `root_provider: none` 字段**只描述这些历史模块，不代表本项目的 Root 能力**；它们已降级为兼容探测，不再是 Root 提供者。
+
+`kpimg` / `kptools` 为上游 KernelPatch 预编译二进制，不入库，由 CI 从官方 Release 拉取（见 `kernel/tools/fetch_kernelpatch.py`）。目前尚无本轮真机刷入、重启验收与全设备兼容的结论；所有 Root 状态均以运行时 SuperCall 回读为准。
 
 ## 功能概览
 
 | 区域 | 现有功能 | 使用边界 |
 | --- | --- | --- |
 | 主页 | Root 来源与最近检查结果、下一步提示、常用任务、设备信息 | 过期或未确认状态会要求重新检查；不将缓存名单当作授权成功 |
-| 应用授权 | 应用列表、策略状态、已接入后端的授权操作与回读校验 | Magisk 策略接口已接入；KernelSU / APatch 的应用授权仍需在原管理器确认 |
+| 应用授权 | 真实枚举已安装应用；内核 su allow list 的授权 / 撤销与写入后回读校验 | KernelPatch 主通道已接入（SuperCall 直写内核名单）；Magisk 走 `magisk --sqlite` 并回读校验；外部内核为辅助器形态，名单与该内核同域 |
 | 模块管理 | 当前模块列表、ZIP 安装流程、启停和移除入口、模块 WebUI | 依赖已授权的 Root 和后端能力；WebUI 文件访问受限；不保证任意模块兼容 |
 | 系统工具 | Root / 权限审计、应用管理、快捷指令、CPU 状态与调度、系统调优、分区备份等入口 | 每项操作受实际权限、系统接口与设备能力限制；存在入口不代表已经真机验证 |
 | 设备检查 | 硬件信息、传感器实时读数、屏幕与触控测试 | 传感器可用性由设备决定；后台采样受生命周期约束 |
@@ -60,7 +64,9 @@ API 26 是管理器的最低安装配置，不是内核模块覆盖范围。当�
 | Android 16 | 6.12 |
 | Android 17 | 6.18 |
 
-这些是候选构建目标，不代表所有运行 Android 12–17 的厂商设备均受支持。资产索引记录 `complete_matrix: true`，同时保留 `device_verified: false`；实际加载还取决于精确内核 ABI、配置、符号 CRC、CFI 与签名策略。HUI 协议 v1 模块的能力为 `status,affinity`，不提供独立的超级用户授权引擎。
+这些是**历史 HUI LKM** 的候选构建目标，不代表所有运行 Android 12–17 的厂商设备均受支持。资产索引记录 `complete_matrix: true`，同时保留 `device_verified: false`；实际加载还取决于精确内核 ABI、配置、符号 CRC、CFI 与签名策略。HUI 协议 v1 模块的能力为 `status,affinity`，不提供独立的超级用户授权引擎 —— 但它**不是本项目的 Root 提供者**。
+
+本项目的内核级 Root 由 KernelPatch 主通道提供：`kpimg` 注入内核镜像后，通过 `SuperCall(syscall 45)` 暴露 `SUPERCALL_SU` / `SU_GRANT_UID` / `SU_REVOKE_UID` / `SU_LIST` 等命令，由 `KernelPatchBackend` → `app/src/main/cpp/huijui_kp_bridge.cpp`（JNI）→ `core/root/uapi/supercall.h` 三层落地；KPM 走 `0x1020~0x1032` 命令族。能力清单、依赖边界与真机验收步骤见 [内核级 Root 管理器状态](docs/ROOT_MANAGER_STATUS.md) 与 [内核层说明](kernel/README_KernelPatch.md)。
 
 详细构建来源、匹配要求和验证脚本见 [内核说明](kernel/README.md)。
 
@@ -75,7 +81,8 @@ API 26 是管理器的最低安装配置，不是内核模块覆盖范围。当�
 | `app/src/main/java/com/huijui/sunext/edition/core/utils/` | 设置持久化、诊断、日志、监控与守护服务 |
 | `app/src/main/assets/` | 内置核心资源、原生辅助工具、内核候选模块及其元数据 |
 | `core/root/native/` | C / C++ 镜像处理、JNI、命令行辅助工具、init 包装与标准模块加载工具 |
-| `kernel/` | HUI LKM 源码、目标矩阵、构建与校验脚本 |
+| `app/src/main/cpp/huijui_kp_bridge.cpp`、`core/root/uapi/` | KernelPatch SuperCall 的 JNI 实现与协议命令码（内核级 Root 主通道） |
+| `kernel/` | 历史 HUI LKM 源码、目标矩阵、构建与校验脚本（已非 Root 提供者） |
 | `app/src/test/` | JVM 单元测试与纯策略回归测试 |
 | `.github/workflows/` | APK 发布构建与内核候选构建流程 |
 | `docs/VALIDATION.md` | 已完成验证、证据范围、未验证项和真实截图采集要求 |

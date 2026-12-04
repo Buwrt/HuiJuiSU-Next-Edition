@@ -119,9 +119,9 @@ fun MigrationCheckScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ZakoText("授权与兼容范围", color = Color.White, fontSize = 16.sp)
                         ZakoText(plan.policyDetail, color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
-                        ZakoText("KernelSU / APatch：当前可使用已授权的 su 命令；应用授权请在原管理器中确认。Magisk：已接入策略接口，操作时验证结果。未知或混合后端不会自动选取授权写入目标。",
+                        ZakoText("KernelPatch 主通道：SuperCall 认证通过后直接读写内核 su allow list，每次修改都回读校验；外部内核为辅助器形态，名单与该内核同域。Magisk：已接入 magisk --sqlite 策略接口并验证结果。KernelSU：仅兼容探测，应用授权仍由原管理器处理。未知或混合后端不会自动选取授权写入目标。",
                             color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
-                        ZakoText("Root 命令可用不代表迁移完成，也不代表任意设备均支持独立 HUI 授权。",
+                        ZakoText("Root 命令可用不代表已完成独立化：只有刷入本应用修补的 boot、重启并通过专属密钥验收后，才算完整的内核级 Root 管理器。",
                             color = Color(0xFFFFD180), fontSize = 12.sp)
                     }
                 }
