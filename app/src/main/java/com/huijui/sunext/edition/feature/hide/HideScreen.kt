@@ -36,8 +36,11 @@ private data class AppEntry(val pkg: String, val label: String)
 
 private fun loadLaunchableApps(context: Context): List<AppEntry> {
     val pm = context.packageManager
+    // 本应用不能进隐藏名单：KernelPatch 的排除名单会拦掉自己的全部 SuperCall，
+    // 一旦选中就再也无法撤销（自锁）。root / shell 也不该被排除。
     return runCatching {
         pm.getInstalledApplications(PackageManager.GET_META_DATA)
+            .filter { it.packageName != context.packageName }
             .filter { pm.getLaunchIntentForPackage(it.packageName) != null }
             .map { AppEntry(it.packageName, it.loadLabel(pm).toString()) }
             .sortedBy { it.label.lowercase() }

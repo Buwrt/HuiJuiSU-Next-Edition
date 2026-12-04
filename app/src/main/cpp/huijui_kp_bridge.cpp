@@ -72,6 +72,70 @@ void fillProfile(struct su_profile *p, uid_t uid, uid_t to_uid, const char *sctx
     snprintf(p->scontext, sizeof(p->scontext), "%s", ctx);
 }
 
+/* ---------- 原子写通道：提权与写命令必须在同一个 native 调用、同一个 OS 线程 ---------- */
+
+    /**
+     * 对照 KernelPatch 0.13.9 的 kernel/patch/common/supercall.c：
+     *   before() 的闸门按 current_uid() 判定（排除名单 / su allow / trusted mgr），
+     *   SUPERCALL_SU_GRANT_UID 在第二个 switch 直接 return call_grant_uid()，
+     *   根本不检查 root 身份，也不检查 is_authed。
+     * 也就是说「写白名单要求调用线程自身是 root」是错的，旧提示属于误导。
+     *
+     * 真正会失败的原因是：旧实现把 sc_su 提权放在 Kotlin 层一次独立 JNI 调用，
+     * grantSu 是另一次 JNI；两次之间经过协程 suspend 点可能换到别的线程。
+     * cred 是 per-thread 的，写命令落在未提权的 app uid 上，闸门按该 uid 判定
+     * （不在 su allow list、可能被排除名单命中）→ 整个 SuperCall 被拒。
+     *
+     * 修法：在**本次 native 调用的同一个线程**里先提权、用 getuid() 自检，
+     * 再立刻发写命令，中间绝不回到 JVM、绝不有协程切换。uid 0 不会命中
+     * app 粒度的排除名单，且 su_compat_init() 默认给 uid 0 加白名单。
+     */
+    struct WriteCred {
+        long su_rc = -1;
+        uid_t uid_before = (uid_t)-1;
+        uid_t uid_after = (uid_t)-1;
+        char ctx[64] = {0};
+    };
+
+    static thread_local WriteCred g_lastWriteCred;
+
+    static WriteCred ensureWriteCred(const char *key) {
+        WriteCred w;
+        w.uid_before = getuid();
+        if (w.uid_before == 0) {
+            w.su_rc = 0;
+            w.uid_after = 0;
+            snprintf(w.ctx, sizeof(w.ctx), "%s", "already-root");
+            g_lastWriteCred = w;
+            return w;
+        }
+        // scontext 逐档兼容；rc=0 但 cred 没真变成 0 的内核继续换下一档
+        static const char *kCtxs[] = {
+            "u:r:magisk:s0", "u:r:kp:s0", "u:r:kernel:s0", "u:r:su:s0", ""
+        };
+        for (const char *ctx : kCtxs) {
+            struct su_profile p{};
+            memset(&p, 0, sizeof(p));
+            p.uid = w.uid_before;
+            p.to_uid = 0;
+            snprintf(p.scontext, sizeof(p.scontext), "%s",
+                     ctx[0] ? ctx : ALL_ALLOW_SCONTEXT_MAGISK);
+            long rc = sc_su(key, &p);
+            w.su_rc = rc;
+            snprintf(w.ctx, sizeof(w.ctx), "%s", ctx[0] ? ctx : "default");
+            w.uid_after = getuid();
+            if (w.uid_after == 0) break;
+        }
+        g_lastWriteCred = w;
+        return w;
+    }
+
+    /** "rc|uid_before|su_rc|uid_after|ctx" —— UI 拿到的是本次写的真实线程身份。 */
+    static void formatWriteResult(char *out, size_t cap, long rc, const WriteCred &w) {
+        snprintf(out, cap, "%ld|%u|%ld|%u|%s",
+                 rc, (unsigned)w.uid_before, w.su_rc, (unsigned)w.uid_after, w.ctx);
+    }
+
 }  // namespace
 
 extern "C" {
@@ -101,6 +165,7 @@ static jlong kpGrantSu(JNIEnv *env, jobject, jstring key, jint uid, jint to_uid,
     JStr k(env, key), c(env, sctx);
     const char *s = checkedKey(k);
     if (!s) return -EINVAL;
+    ensureWriteCred(s);                       // 同线程提权，下面立刻写
     struct su_profile p{};
     fillProfile(&p, (uid_t)uid, (uid_t)to_uid, c.c());
     return (jlong)sc_su_grant_uid(s, &p);
@@ -109,7 +174,60 @@ static jlong kpGrantSu(JNIEnv *env, jobject, jstring key, jint uid, jint to_uid,
 static jlong kpRevokeSu(JNIEnv *env, jobject, jstring key, jint uid) {
     JStr k(env, key);
     const char *s = checkedKey(k);
-    return s ? (jlong)sc_su_revoke_uid(s, (uid_t)uid) : -EINVAL;
+    if (!s) return -EINVAL;
+    ensureWriteCred(s);
+    return (jlong)sc_su_revoke_uid(s, (uid_t)uid);
+}
+
+/** 原子授权写入：返回 "rc|uid_before|su_rc|uid_after|ctx"，供 UI 拿到真实线程身份。 */
+static jstring kpAtomicGrant(JNIEnv *env, jobject, jstring key, jint uid, jint to_uid, jstring sctx) {
+    JStr k(env, key), c(env, sctx);
+    const char *s = checkedKey(k);
+    char out[256] = {0};
+    if (!s) { snprintf(out, sizeof(out), "%d|0|-1|0|bad-key", -EINVAL); return env->NewStringUTF(out); }
+    WriteCred w = ensureWriteCred(s);
+    struct su_profile p{};
+    fillProfile(&p, (uid_t)uid, (uid_t)to_uid, c.c());
+    long rc = sc_su_grant_uid(s, &p);
+    // 闸门偶发竞态时在同一线程里重新提权再写一次；grant 是覆盖写，幂等安全。
+    if (rc != 0) {
+        w = ensureWriteCred(s);
+        rc = sc_su_grant_uid(s, &p);
+    }
+    formatWriteResult(out, sizeof(out), rc, w);
+    return env->NewStringUTF(out);
+}
+
+/** 原子撤销写入。 */
+static jstring kpAtomicRevoke(JNIEnv *env, jobject, jstring key, jint uid) {
+    JStr k(env, key);
+    const char *s = checkedKey(k);
+    char out[256] = {0};
+    if (!s) { snprintf(out, sizeof(out), "%d|0|-1|0|bad-key", -EINVAL); return env->NewStringUTF(out); }
+    WriteCred w = ensureWriteCred(s);
+    long rc = sc_su_revoke_uid(s, (uid_t)uid);
+    formatWriteResult(out, sizeof(out), rc, w);
+    return env->NewStringUTF(out);
+}
+
+/**
+ * 写通道探针：不改任何内核状态，只报告当前 native 线程的身份与闸门可读性。
+ * "tid|uid_before|su_rc|uid_after|ctx|hello|version|su_nums"
+ * su_nums 读不到（<=0）通常意味着该线程没通过闸门，而不是"白名单真的是空的"。
+ */
+static jstring kpWriteProbe(JNIEnv *env, jobject, jstring key) {
+    JStr k(env, key);
+    const char *s = checkedKey(k);
+    char out[512] = {0};
+    if (!s) { snprintf(out, sizeof(out), "0|0|-1|0|bad-key|0|0|0"); return env->NewStringUTF(out); }
+    WriteCred w = ensureWriteCred(s);
+    long hello = sc_ready(s) ? 1 : 0;
+    long ver = (long)sc_kp_ver(s);
+    long nums = sc_su_uid_nums(s);
+    snprintf(out, sizeof(out), "%ld|%u|%ld|%u|%s|%ld|%ld|%ld",
+             (long)gettid(), (unsigned)w.uid_before, w.su_rc, (unsigned)w.uid_after,
+             w.ctx, hello, ver, nums);
+    return env->NewStringUTF(out);
 }
 
 static jintArray kpSuUids(JNIEnv *env, jobject, jstring key) {
@@ -132,6 +250,7 @@ static jlong kpLoadKpm(JNIEnv *env, jobject, jstring key, jstring path, jstring 
     JStr k(env, key), p(env, path), a(env, args);
     const char *s = checkedKey(k);
     if (!s || !p.ok()) return -EINVAL;
+    ensureWriteCred(s);
     return (jlong)sc_kpm_load(s, p.c(), a.ok() ? a.c() : "", nullptr);
 }
 
@@ -139,6 +258,7 @@ static jlong kpUnloadKpm(JNIEnv *env, jobject, jstring key, jstring name) {
     JStr k(env, key), n(env, name);
     const char *s = checkedKey(k);
     if (!s || !n.ok()) return -EINVAL;
+    ensureWriteCred(s);
     return (jlong)sc_kpm_unload(s, n.c(), nullptr);
 }
 
@@ -148,7 +268,7 @@ static jstring kpControlKpm(JNIEnv *env, jobject, jstring key, jstring name, jst
     const char *s = checkedKey(k);
     char buf[4096] = {0};
     long rc = -EINVAL;
-    if (s && n.ok() && a.ok()) rc = sc_kpm_control(s, n.c(), a.c(), buf, sizeof(buf));
+    if (s && n.ok() && a.ok()) { ensureWriteCred(s); rc = sc_kpm_control(s, n.c(), a.c(), buf, sizeof(buf)); }
     char out[4200];
     snprintf(out, sizeof(out), "%ld|%s", rc, buf);
     return env->NewStringUTF(out);
@@ -180,6 +300,7 @@ static jlong kpSetSuperKey(JNIEnv *env, jobject, jstring key, jstring next) {
     JStr k(env, key), n(env, next);
     const char *s = checkedKey(k);
     if (!s || !keyOk(n.c())) return -EINVAL;
+    ensureWriteCred(s);
     return (jlong)sc_skey_set(s, n.c());
 }
 
@@ -193,6 +314,7 @@ static jlong kpControlFeature(JNIEnv *env, jobject, jstring key, jstring name, j
     JStr k(env, key), n(env, name);
     const char *s = checkedKey(k);
     if (!s || !n.ok()) return -EINVAL;
+    ensureWriteCred(s);
     return (jlong)sc_control_feature(s, n.c(), (int)state);
 }
 
@@ -202,6 +324,7 @@ static jlong kpSetExclude(JNIEnv *env, jobject, jstring key, jint uid, jint excl
     JStr k(env, key);
     const char *s = checkedKey(k);
     if (!s || uid < 0) return -EINVAL;
+    ensureWriteCred(s);
     return (jlong)sc_set_ap_mod_exclude(s, (uid_t)uid, exclude ? 1 : 0);
 }
 
@@ -247,6 +370,7 @@ static jlong kpSuResetPath(JNIEnv *env, jobject, jstring key, jstring path) {
         if (!(std::isalnum((unsigned char)*c) || *c == '/' || *c == '_' || *c == '.' || *c == '-'))
             return -EINVAL;
     }
+    ensureWriteCred(s);
     return (jlong)sc_su_reset_path(s, v);
 }
 
@@ -264,6 +388,7 @@ static jlong kpSetAllAllowSctx(JNIEnv *env, jobject, jstring key, jstring sctx) 
     const char *s = checkedKey(k);
     if (!s) return -EINVAL;
     if (c.c()[0] && strlen(c.c()) > SUPERCALL_SCONTEXT_LEN) return -EINVAL;
+    ensureWriteCred(s);
     return (jlong)sc_su_reset_all_allow_sctx(s, c.c());
 }
 
@@ -300,6 +425,9 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
         {"nativeSuResetPath",       "(Ljava/lang/String;Ljava/lang/String;)J",       reinterpret_cast<void *>(&kpSuResetPath)},
         {"nativeGetAllAllowSctx",   "(Ljava/lang/String;)Ljava/lang/String;",        reinterpret_cast<void *>(&kpGetAllAllowSctx)},
         {"nativeSetAllAllowSctx",   "(Ljava/lang/String;Ljava/lang/String;)J",       reinterpret_cast<void *>(&kpSetAllAllowSctx)},
+        {"nativeAtomicGrant",       "(Ljava/lang/String;IILjava/lang/String;)Ljava/lang/String;", reinterpret_cast<void *>(&kpAtomicGrant)},
+        {"nativeAtomicRevoke",      "(Ljava/lang/String;I)Ljava/lang/String;",        reinterpret_cast<void *>(&kpAtomicRevoke)},
+        {"nativeWriteProbe",        "(Ljava/lang/String;)Ljava/lang/String;",         reinterpret_cast<void *>(&kpWriteProbe)},
     };
     if (env->RegisterNatives(clazz, methods, sizeof(methods) / sizeof(methods[0])) < 0) {
         LOGE("注册 KernelPatch native 方法失败");

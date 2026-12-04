@@ -62,23 +62,37 @@ object HuijuiDeviceBridge {
             if (kernelPatchPolicyAvailable()) {
                 val rc = if (grant) KernelPatchBackend.grant(uid) else KernelPatchBackend.revoke(uid)
                 if (rc != 0L) {
-                    // 能走到这里说明 HELLO 已认证通过，SuperKey 是对的；
-                    // 旧文案「请确认 SuperKey 与刷入 boot 时用的完全一致」属于误导。
+                    // 对照 KernelPatch 0.13.9 kernel/patch/common/supercall.c：
+                    // SUPERCALL_SU_GRANT_UID 在第二个 switch 直接 return call_grant_uid()，
+                    // 不检查 root 身份、也不检查 is_authed；before() 闸门按 current_uid()
+                    // 判定 SuperKey 认证与「应用排除名单」。所以旧提示「写白名单要求调用
+                    // 线程自身是 root」「请确认镜像已 fastboot 刷入并重启」都是误导：
+                    // 能走到这里 HELLO 已认证通过，镜像早就刷进去了。
                     val why = when (rc) {
-                        -1L -> "-EPERM：写白名单要求调用线程自身是 root，本应用已在写命令前补上原地提权。"
+                        -1L -> "-EPERM：本次写命令未通过内核 SuperCall 闸门（该线程身份被拒）。"
                         -22L -> "-EINVAL：写命令参数或密钥校验被拒。"
-                        else -> ""
+                        -38L -> "-ENOSYS：写命令未命中内核命令分发，通常是闸门直接放行到原 syscall。"
+                        else -> "内核返回码 $rc。"
                     }
-                    val domainHint = when (KernelPatchBackend.currentMode()) {
-                        KernelPatchMode.MANAGER -> "当前为 Root 管理器模式，请确认镜像已 fastboot 刷入并重启。"
-                        KernelPatchMode.COMPANION ->
-                            "当前为外部内核，全部能力已开放但受该内核限制；" +
-                                "用本应用重新修补并刷入 boot、重启后即可成为独立 Root 管理器，写入通常也随之恢复。"
-                        KernelPatchMode.OFFLINE -> "内核通道未认证。"
+                    val w = KernelPatchBackend.lastWriteResult
+                    val threadInfo = w?.diagnosis
+                        ?: "未取到本次写线程诊断（可能 native 库未加载）"
+                    val hint = buildString {
+                        append("已认证并刷入镜像，不需要再 fastboot 刷一次。")
+                        if (w != null && !w.credSwitched) {
+                            append(" 本次提权后 uid 仍为 ${w.uidAfter}（未变成 0），请重试一次；")
+                            append("若持续如此，说明该内核拒绝了此应用的就地提权。")
+                        } else {
+                            append(" 请检查「隐藏与清理」里是否把本应用自己也加进了隐藏名单")
+                            append("（内核排除名单会拦掉本应用的全部 SuperCall），有则移除后重试。")
+                        }
                     }
                     return@withContext fail(
-                        "内核拒绝写入授权（rc=$rc / $why）$domainHint\n" +
-                            "通道：${KernelPatchBackend.diagnostic()}"
+                        "内核拒绝写入授权（rc=$rc / $why）\n" +
+                            "$threadInfo\n" +
+                            "$hint\n" +
+                            "通道：${KernelPatchBackend.diagnostic()}\n" +
+                            "写通道探针：${KernelPatchBackend.writeProbe()}"
                     )
                 }
                 // 写入后必须回读内核名单确认，不能只信一次调用的返回码。

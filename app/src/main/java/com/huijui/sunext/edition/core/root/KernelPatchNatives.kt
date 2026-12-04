@@ -35,6 +35,9 @@ internal object KernelPatchNatives {
     private external fun nativeSuResetPath(superKey: String, path: String): Long
     private external fun nativeGetAllAllowSctx(superKey: String): String
     private external fun nativeSetAllAllowSctx(superKey: String, sctx: String): Long
+    private external fun nativeAtomicGrant(superKey: String, uid: Int, toUid: Int, scontext: String): String
+    private external fun nativeAtomicRevoke(superKey: String, uid: Int): String
+    private external fun nativeWriteProbe(superKey: String): String
 
     fun ready(superKey: String): Boolean =
         loaded && runCatching { nativeReady(superKey) }.getOrDefault(false)
@@ -110,4 +113,51 @@ internal object KernelPatchNatives {
 
     fun setAllAllowSctx(superKey: String, sctx: String): Long =
         if (loaded) runCatching { nativeSetAllAllowSctx(superKey, sctx) }.getOrDefault(-22) else -22
+
+    // ---------- 原子写通道：提权与写命令在同一个 native 调用、同一个 OS 线程 ----------
+
+    /** 解析 "rc|uid_before|su_rc|uid_after|ctx"。 */
+    fun parseWriteResult(raw: String): WriteResult {
+        val p = raw.split('|')
+        fun at(i: Int, d: Long) = p.getOrNull(i)?.toLongOrNull() ?: d
+        return WriteResult(
+            rc = at(0, -22),
+            uidBefore = at(1, -1),
+            suRc = at(2, -1),
+            uidAfter = at(3, -1),
+            scontext = p.getOrNull(4).orEmpty(),
+            raw = raw
+        )
+    }
+
+    data class WriteResult(
+        val rc: Long,
+        val uidBefore: Long,
+        val suRc: Long,
+        val uidAfter: Long,
+        val scontext: String,
+        val raw: String
+    ) {
+        /** 提权是否真的把当前线程变成了 root（不看返回码，看 getuid 自检）。 */
+        val credSwitched: Boolean get() = uidAfter == 0L
+        val diagnosis: String
+            get() = "线程 uid $uidBefore → $uidAfter（提权 rc=$suRc, sctx=$scontext）· 写入 rc=$rc"
+    }
+
+    fun atomicGrant(superKey: String, uid: Int, toUid: Int, scontext: String): WriteResult =
+        if (loaded) parseWriteResult(
+            runCatching { nativeAtomicGrant(superKey, uid, toUid, scontext) }
+                .getOrDefault("-22|-1|-1|-1|jni-unavailable")
+        ) else parseWriteResult("-22|-1|-1|-1|lib-not-loaded")
+
+    fun atomicRevoke(superKey: String, uid: Int): WriteResult =
+        if (loaded) parseWriteResult(
+            runCatching { nativeAtomicRevoke(superKey, uid) }
+                .getOrDefault("-22|-1|-1|-1|jni-unavailable")
+        ) else parseWriteResult("-22|-1|-1|-1|lib-not-loaded")
+
+    /** 不改内核状态，只报告当前 native 写线程的身份与闸门可读性。 */
+    fun writeProbe(superKey: String): String =
+        if (loaded) runCatching { nativeWriteProbe(superKey) }.getOrDefault("0|0|-1|0|probe-failed|0|0|0")
+        else "0|0|-1|0|lib-not-loaded|0|0|0"
 }

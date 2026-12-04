@@ -104,23 +104,44 @@ internal object KernelPatchBackend {
         val key = resolveKey() ?: return "SuperCall 未认证（SuperKey 未配置或不匹配）"
         val mode = currentMode()
         val ver = KernelPatchNatives.version(key)
-        val su = escalateForWrite(key)
-        val uids = KernelPatchNatives.suUids(key)
-        return "${mode.label}（${mode.short}） · 版本 $ver · 提权 rc=$su · 白名单 ${uids.size} 项"
+        // 旧实现在诊断线程里单独提权再读名单，rc=0 只证明「诊断线程」提权成功，
+        // 不能代表写命令所在线程；现在统一用同线程探针报告真实身份。
+        return "${mode.label}（${mode.short}） · 版本 $ver · ${writeProbe()}"
     }
 
+    /** 最近一次原子写的真实线程身份，供失败提示使用，不再靠事后另起线程猜。 */
+    @Volatile
+    var lastWriteResult: KernelPatchNatives.WriteResult? = null
+        private set
+
+    /**
+     * 授权写入必须在**同一个 native 调用**里完成「提权 + 写」。
+     *
+     * 旧实现是 escalateForWrite()（一次 JNI）→ grantSu()（另一次 JNI），
+     * 两次之间要经过 Kotlin 协程的 suspend 点，cred 是 per-thread 的，
+     * 写命令可能落在未提权的 app uid 上，被内核 before() 闸门拒掉。
+     */
     fun grant(uid: Int, toUid: Int = 0, scontext: String = SCONTEXT): Long {
         val key = resolveKey() ?: return EINVAL
-        val su = escalateForWrite(key)
-        if (su != 0L) return su
-        return KernelPatchNatives.grantSu(key, uid, toUid, scontext)
+        val r = KernelPatchNatives.atomicGrant(key, uid, toUid, scontext)
+        lastWriteResult = r
+        return r.rc
     }
 
     fun revoke(uid: Int): Long {
         val key = resolveKey() ?: return EINVAL
-        val su = escalateForWrite(key)
-        if (su != 0L) return su
-        return KernelPatchNatives.revokeSu(key, uid)
+        val r = KernelPatchNatives.atomicRevoke(key, uid)
+        lastWriteResult = r
+        return r.rc
+    }
+
+    /** 写通道探针：当前 native 线程身份 + 闸门可读性，用于 UI 精确排错。 */
+    fun writeProbe(): String {
+        val key = resolveKey() ?: return "SuperCall 未认证"
+        val p = KernelPatchNatives.writeProbe(key).split('|')
+        fun at(i: Int) = p.getOrNull(i).orEmpty()
+        return "tid=${at(0)} · uid ${at(1)} → ${at(3)}（提权 rc=${at(2)}, sctx=${at(4)}）" +
+            " · HELLO=${at(5)} · 版本 ${at(6)} · 白名单读回 ${at(7)} 项"
     }
 
     fun safemode(): Long {

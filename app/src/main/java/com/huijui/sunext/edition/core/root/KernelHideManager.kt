@@ -61,9 +61,17 @@ object KernelHideManager {
         )
     }.getOrDefault(Status(false, false, emptyList(), "", false, "", false))
 
-    /** 包名 → uid；解析不到（未安装 / 多用户）的跳过并如实报出。 */
+    /**
+     * 包名 → uid；解析不到（未安装 / 多用户）的跳过并如实报出。
+     *
+     * **必须排除本应用自己的 uid**：KernelPatch 0.13.9 的 supercall before()
+     * 第一道检查就是 get_ap_mod_exclude(current_uid())，一旦把自己写进
+     * 内核排除名单，本应用的全部 SuperCall（含 HELLO / 读名单 / 提权）会被
+     * 永久拒掉，形成自锁，连撤销都做不到。
+     */
     private fun resolveUids(context: Context, pkgs: Set<String>): Pair<List<Int>, List<String>> {
         val pm = context.packageManager
+        val selfUid = runCatching { android.os.Process.myUid() }.getOrDefault(-1)
         val uids = mutableListOf<Int>()
         val failed = mutableListOf<String>()
         for (pkg in pkgs) {
@@ -71,7 +79,14 @@ object KernelHideManager {
                 @Suppress("DEPRECATION")
                 pm.getApplicationInfo(pkg, 0).uid
             }.getOrNull()
-            if (uid == null) failed += pkg else uids += uid
+            when {
+                uid == null -> failed += pkg
+                uid == selfUid || uid == 0 || uid == 2000 -> {
+                    // 本应用 / root / shell：写进排除名单会锁死整个 Root 通道
+                    failed += "$pkg（已保护，跳过）"
+                }
+                else -> uids += uid
+            }
         }
         return uids.distinct() to failed
     }
